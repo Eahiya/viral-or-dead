@@ -2,7 +2,7 @@
 name = "vod-agent"
 version = "0.0.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["anthropic>=2.25", "pydantic>=2.14.4", "vod-analysis", "vod-model"]
 
 [build-system]
 requires = ["hatchling"]
@@ -10,3 +10,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["vod_agent"]
+
+[tool.uv.sources]
+vod-analysis = { workspace = true }
+vod-model = { workspace = true }

@@ -19,6 +19,7 @@ dev = ["httpx2>=2", "mypy>=2", "pytest>=9", "ruff>=0.17"]
 
 [tool.pytest.ini_options]
 testpaths = ["apps", "packages"]
+pythonpath = ["packages/agent/tests"]
 addopts = "--import-mode=importlib"
 
 [tool.ruff]
