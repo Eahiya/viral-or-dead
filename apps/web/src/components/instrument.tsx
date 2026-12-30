@@ -24,12 +24,14 @@ const MARKER = { radius: 12, gap: 30, drop: 42 };
 export const DRAW_SECONDS = 1.2;
 export const MARKER_STAGGER = 0.18;
 
+type Loudness = { seconds: Pick<Features["seconds"][number], "second" | "loudness_db">[] };
+
 type Props = {
   points: CurvePoint[];
   drops: Drop[];
   selected: number;
   onSelect: (index: number) => void;
-  features: Features;
+  features: Loudness;
   /** undefined while loading, null when it could not be loaded. */
   content: Content | null | undefined;
   playback: Playback;
@@ -229,7 +231,7 @@ function Lanes({
   content,
   duration,
 }: {
-  features: Features;
+  features: Loudness;
   content: Props["content"];
   duration: number;
 }) {

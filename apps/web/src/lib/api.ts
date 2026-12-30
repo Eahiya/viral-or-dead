@@ -165,10 +165,26 @@ export type Scoreboard = {
   latest: CalibrationRun | null;
 };
 
+/** Whether this copy asks for a password, and whether this browser has given it. */
+export type Session = { login: boolean; logged_in: boolean };
+
 export const isActive = ({ status }: { status: Status }) =>
   status === "queued" || status === "running";
 
 export const OFFLINE = "The API isn’t answering. Check that every service is running.";
+
+/** Opens the login, which comes back to this page afterwards. */
+function goToLogin(): Promise<never> {
+  const here = window.location.pathname + window.location.hash;
+  window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+  return new Promise(() => {}); // The page is on its way out, so nothing is shown in between.
+}
+
+/** Every request goes through here, so that an ended login never looks like a broken app. */
+export async function request(url: string, options?: RequestInit): Promise<Response> {
+  const response = await fetch(url, options);
+  return response.status === 401 ? goToLogin() : response;
+}
 
 export type Loaded =
   | { kind: "analysis"; analysis: Analysis }
@@ -177,7 +193,7 @@ export type Loaded =
 
 export async function fetchAnalysis(id: string): Promise<Loaded> {
   try {
-    const response = await fetch(`${API_URL}/analyses/${encodeURIComponent(id)}`, {
+    const response = await request(`${API_URL}/analyses/${encodeURIComponent(id)}`, {
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });
@@ -192,7 +208,7 @@ export async function fetchAnalysis(id: string): Promise<Loaded> {
 
 export async function fetchContent(id: string): Promise<Content | null> {
   try {
-    const response = await fetch(`${API_URL}/analyses/${id}/content`, { cache: "no-store" });
+    const response = await request(`${API_URL}/analyses/${id}/content`, { cache: "no-store" });
     return response.ok ? ((await response.json()) as Content) : null;
   } catch {
     return null;
@@ -208,7 +224,7 @@ export const fetchLock = (id: string) =>
 /** Sends something and returns what is wrong, one line for each problem. Empty when it worked. */
 async function send(url: string, options: RequestInit): Promise<string[]> {
   try {
-    const response = await fetch(url, options);
+    const response = await request(url, options);
     if (response.ok) return [];
     const detail: unknown = ((await response.json()) as { detail?: unknown }).detail;
     if (typeof detail === "string") return [detail];
@@ -225,6 +241,15 @@ export const saveInsights = (id: string, insights: Insights) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(insights),
   });
+export const logIn = (password: string) =>
+  send(`${API_URL}/session`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+export const logOut = () => send(`${API_URL}/session`, { method: "DELETE" });
+export const fetchSession = () =>
+  fetchRun<Session>(`${API_URL}/session`) as Promise<Session | "offline">;
 export const lockPrediction = (id: string) =>
   send(`${API_URL}/analyses/${id}/lock`, { method: "POST" });
 export const calibrate = () => send(`${API_URL}/calibrations`, { method: "POST" });
@@ -242,7 +267,7 @@ export const fetchCut = (id: string) => fetchRun<CutRun>(`${API_URL}/analyses/${
 
 async function fetchRun<Run>(url: string): Promise<Run | null | "offline"> {
   try {
-    const response = await fetch(url, {
+    const response = await request(url, {
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });
@@ -257,7 +282,7 @@ export const makeCut = (id: string) => start(`${API_URL}/analyses/${id}/cut`);
 
 async function start(url: string, alsoFine: number[] = []): Promise<boolean> {
   try {
-    const response = await fetch(url, { method: "POST" });
+    const response = await request(url, { method: "POST" });
     // 409 means that it is already running, for example in another tab.
     return response.ok || alsoFine.includes(response.status);
   } catch {
@@ -267,7 +292,7 @@ async function start(url: string, alsoFine: number[] = []): Promise<boolean> {
 
 export async function retryAnalysis(id: string): Promise<boolean> {
   try {
-    const response = await fetch(`${API_URL}/analyses/${id}/retry`, { method: "POST" });
+    const response = await request(`${API_URL}/analyses/${id}/retry`, { method: "POST" });
     return response.ok;
   } catch {
     return false;
@@ -310,7 +335,7 @@ function follow<State extends { status: Status }>(
 
 export async function deleteAnalysis(id: string): Promise<boolean> {
   try {
-    const response = await fetch(`${API_URL}/analyses/${id}`, { method: "DELETE" });
+    const response = await request(`${API_URL}/analyses/${id}`, { method: "DELETE" });
     return response.ok || response.status === 404;
   } catch {
     return false;
@@ -332,21 +357,22 @@ export function precheck(file: { size: number }): string | null {
 /** Uses XMLHttpRequest because fetch cannot report upload progress. */
 export function uploadVideo(file: File, onProgress: (share: number) => void): Promise<Analysis> {
   return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    request.open("POST", `${API_URL}/analyses?filename=${encodeURIComponent(file.name)}`);
-    request.setRequestHeader("Content-Type", "application/octet-stream");
-    request.responseType = "json";
-    request.upload.onprogress = (event) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_URL}/analyses?filename=${encodeURIComponent(file.name)}`);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded / event.total);
     };
-    request.onerror = () => reject(new Error(OFFLINE));
-    request.onload = () => {
-      if (request.status === 201) return resolve(request.response as Analysis);
-      const detail: unknown = request.response?.detail;
+    xhr.onerror = () => reject(new Error(OFFLINE));
+    xhr.onload = () => {
+      if (xhr.status === 401) return void goToLogin();
+      if (xhr.status === 201) return resolve(xhr.response as Analysis);
+      const detail: unknown = xhr.response?.detail;
       reject(
         new Error(typeof detail === "string" ? detail : "The upload failed. Try the video again."),
       );
     };
-    request.send(file);
+    xhr.send(file);
   });
 }

@@ -16,10 +16,12 @@ import {
 import { bandPath, formatShare, linePath } from "@/lib/chart";
 import { formatDay, formatMoment } from "@/lib/dates";
 import { useLoad } from "@/lib/load";
+import { useSession } from "@/lib/session";
 import { judge, METHOD_NAMES, summariseEntries } from "@/lib/scoreboard";
 
 export function Scoreboard() {
   const [board, reload] = useLoad(fetchScoreboard);
+  const owner = useSession().who === "owner";
   if (board === "offline") {
     return <Message title="Can’t load the scoreboard" text={`${OFFLINE} Trying again.`} loading />;
   }
@@ -41,11 +43,12 @@ export function Scoreboard() {
             <Legend />
             <ol className="mt-5 border-b border-rule">
               {entries.map((entry) => (
-                <Result key={entry.id} entry={entry} />
+                <Result key={entry.id} entry={entry} owner={owner} />
               ))}
             </ol>
           </>
         ) : (
+          owner && (
           <p className="mt-3 max-w-[65ch] text-muted">
             Open the report of a reel you have not posted yet and lock in its prediction. You can find
             it under{" "}
@@ -54,9 +57,10 @@ export function Scoreboard() {
             </Link>
             .
           </p>
+          )
         )}
       </section>
-      <Model board={board} onChange={reload} />
+      <Model board={board} owner={owner} onChange={reload} />
     </div>
   );
 }
@@ -82,7 +86,7 @@ function Legend() {
   );
 }
 
-function Result({ entry }: { entry: Entry }) {
+function Result({ entry, owner }: { entry: Entry; owner: boolean }) {
   const { prediction, insights, outcome } = entry;
   const end = prediction.points.at(-1)!.time;
   const last = insights?.retention?.at(-1);
@@ -92,7 +96,7 @@ function Result({ entry }: { entry: Entry }) {
       <Chart entry={entry} />
       <div className="min-w-0">
         <h3 className="text-lg font-semibold break-words">
-          {entry.video_deleted ? (
+          {entry.video_deleted || !owner ? (
             entry.title
           ) : (
             <Link href={`/a/${entry.id}`} className="underline-offset-4 hover:underline">
@@ -229,7 +233,15 @@ function Chart({ entry }: { entry: Entry }) {
   );
 }
 
-function Model({ board, onChange }: { board: Board; onChange: () => void }) {
+function Model({
+  board,
+  owner,
+  onChange,
+}: {
+  board: Board;
+  owner: boolean;
+  onChange: () => void;
+}) {
   const { latest, reels_with_results: ready, min_reels: needed } = board;
   return (
     <section aria-labelledby="model" className="mt-20">
@@ -245,7 +257,7 @@ function Model({ board, onChange }: { board: Board; onChange: () => void }) {
           figures more reliable.
         </p>
       )}
-      {ready >= needed ? (
+      {!owner ? null : ready >= needed ? (
         <CalibrateButton
           reels={ready}
           again={latest !== null}

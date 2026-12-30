@@ -1,4 +1,4 @@
-import { API_URL } from "./api";
+import { API_URL, request } from "./api";
 
 export type ServiceName = "database" | "queue" | "worker" | "ffmpeg";
 
@@ -13,7 +13,7 @@ export type HealthResult = HealthReport | null;
 
 export async function fetchHealth(): Promise<HealthResult> {
   try {
-    const response = await fetch(`${API_URL}/health`, {
+    const response = await request(`${API_URL}/health`, {
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });

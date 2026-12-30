@@ -82,6 +82,40 @@ export function usePlayback(
   return [video, playback];
 }
 
+/** The same clock for something that is drawn instead of played from a file. */
+export function useDrawnPlayback(duration: number): Playback {
+  const time = useMotionValue(0);
+  const settled = useRef(0);
+  const [playing, setPlaying] = useState(false);
+
+  useAnimationFrame((_, delta) => {
+    if (!playing) return;
+    // A tab in the background gets no frames. Do not jump ahead when it comes back.
+    const next = Math.min(duration, time.get() + Math.min(delta, 100) / 1000);
+    settled.current = next;
+    time.set(next);
+    if (next === duration) setPlaying(false);
+  });
+
+  const peek = (to: number) => time.set(Math.min(duration, Math.max(0, to)));
+  function seek(to: number) {
+    peek(to);
+    settled.current = time.get();
+  }
+  return {
+    time,
+    playing,
+    seek,
+    peek,
+    unpeek: () => peek(settled.current),
+    toggle: () => {
+      if (!playing && time.get() >= duration) seek(0);
+      setPlaying(!playing);
+    },
+    events: { onPlay: () => {}, onPause: () => {}, onSeeked: () => {} },
+  };
+}
+
 // Correcting a smaller gap than this while playing would be more visible than the gap.
 const DRIFT_SECONDS = 0.15;
 

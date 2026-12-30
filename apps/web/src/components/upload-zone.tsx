@@ -1,13 +1,31 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type DragEvent, useEffect, useRef, useState, ViewTransition } from "react";
 
 import { precheck, uploadVideo } from "@/lib/api";
 import { formatShare } from "@/lib/chart";
 import { capture, handOver } from "@/lib/handoff";
+import { useSession } from "@/lib/session";
 
 export function UploadZone() {
+  const { who } = useSession();
+  if (who === "visitor") {
+    return (
+      <Link
+        href="/login"
+        className="flex min-h-64 flex-col items-center justify-center gap-2 border-2 border-dashed border-rule bg-panel p-6 text-center text-balance hover:border-muted"
+      >
+        <span className="text-xl font-semibold">Log in to analyse a reel</span>
+        <span className="text-muted">Uploads are for the owner. The demo below is open to everyone.</span>
+      </Link>
+    );
+  }
+  return <DropZone />;
+}
+
+function DropZone() {
   const router = useRouter();
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +65,7 @@ export function UploadZone() {
   }
 
   return (
-    <div className="flex grow flex-col gap-4">
+    <div className="flex flex-col gap-4">
       <label
         onDragOver={(event) => {
           event.preventDefault();
@@ -55,7 +73,7 @@ export function UploadZone() {
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={drop}
-        className={`relative flex min-h-64 grow flex-col items-center justify-center gap-2 overflow-hidden border-2 border-dashed bg-panel p-6 text-center text-balance transition-colors duration-(--duration-micro) has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-ink ${
+        className={`relative flex min-h-64 flex-col items-center justify-center gap-2 overflow-hidden border-2 border-dashed bg-panel p-6 text-center text-balance transition-colors duration-(--duration-micro) has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-ink ${
           dragging ? "border-ink" : "border-rule"
         } ${busy ? "" : "cursor-pointer hover:border-muted"}`}
       >

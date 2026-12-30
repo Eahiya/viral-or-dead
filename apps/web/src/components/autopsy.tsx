@@ -221,7 +221,7 @@ export function Clock({ playback, duration }: { playback: Playback; duration: nu
   );
 }
 
-function WeakMoments({
+export function WeakMoments({
   drops,
   selected,
   onSelect,

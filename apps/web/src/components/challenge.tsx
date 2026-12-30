@@ -45,7 +45,7 @@ export function Challenge({ id }: { id: string }) {
             action="Lock in the prediction"
             busy="Locking"
             title="Lock in this prediction?"
-            text="Nobody can change or remove it afterwards, not even by deleting the video. The scoreboard shows the file name."
+            text="Nobody can change or remove it afterwards, not even by deleting the video. The scoreboard shows the file name to everyone who can open this site."
             cancel="Not yet"
             run={async () => {
               const [problem] = await lockPrediction(id);
