@@ -4,6 +4,7 @@ from fastapi import Depends, FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from vod_api.health import Check, HealthReport, ServiceName, get_checks, run_checks
+from vod_api.routes import router
 from vod_api.settings import get_settings
 
 app = FastAPI(title="Viral or Dead API")
@@ -13,6 +14,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type"],
 )
+app.include_router(router)
 
 
 @app.get("/health/live")

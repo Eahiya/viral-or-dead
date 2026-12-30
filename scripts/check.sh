@@ -14,7 +14,7 @@ run() {
 
 run ruff-lint uv run --frozen ruff check .
 run ruff-format uv run --frozen ruff format --check .
-run mypy uv run --frozen mypy apps packages
+run mypy uv run --frozen mypy apps packages conftest.py
 run pytest uv run --frozen pytest -q
 run eslint npm --prefix apps/web run lint
 run typescript npm --prefix apps/web run typecheck

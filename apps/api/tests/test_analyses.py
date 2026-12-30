@@ -1,0 +1,179 @@
+from collections.abc import Iterator
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine
+
+from vod_api import routes
+from vod_api.db import open_session
+from vod_api.jobs import QueueUnavailable, get_queue
+from vod_api.main import app
+from vod_api.models import Analysis
+from vod_api.storage import LocalStorage
+
+
+class FakeQueue:
+    def __init__(self) -> None:
+        self.jobs: list[UUID] = []
+        self.down = False
+        self.lost = False
+
+    def enqueue(self, analysis_id: UUID) -> None:
+        if self.down:
+            raise QueueUnavailable
+        self.jobs.append(analysis_id)
+
+    def is_lost(self, analysis_id: UUID) -> bool:
+        return self.lost
+
+
+@pytest.fixture
+def queue() -> FakeQueue:
+    return FakeQueue()
+
+
+@pytest.fixture
+def client(database: Engine, storage: LocalStorage, queue: FakeQueue) -> Iterator[TestClient]:
+    app.dependency_overrides[get_queue] = lambda: queue
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+def upload(client: TestClient, path: Path, name: str = "my reel.mp4") -> httpx.Response:
+    response: httpx.Response = client.post(
+        "/analyses",
+        params={"filename": name},
+        content=path.read_bytes(),
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    return response
+
+
+def stored_files(storage: LocalStorage) -> list[Path]:
+    return [p for p in storage.root.rglob("*") if p.is_file()]
+
+
+def test_upload_stores_the_video_and_queues_a_job(
+    client: TestClient, storage: LocalStorage, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    response = upload(client, still_then_busy)
+    assert response.status_code == 201
+    body = response.json()
+    assert body["status"] == "queued"
+    assert body["filename"] == "my reel.mp4"
+    assert body["video"]["is_vertical"] is True
+    assert body["prediction"] is None
+    assert queue.jobs == [UUID(body["id"])]
+    # The name the person chose never becomes a path.
+    [stored] = stored_files(storage)
+    assert "reel" not in str(stored.relative_to(storage.root))
+    assert client.get(f"/analyses/{body['id']}").json() == body
+
+
+def test_a_hostile_filename_is_only_text(
+    client: TestClient, storage: LocalStorage, still_then_busy: Path
+) -> None:
+    response = upload(client, still_then_busy, "../../etc/passwd\x00" + "a" * 500)
+    assert response.status_code == 201
+    name = response.json()["filename"]
+    assert "\x00" not in name
+    assert len(name) <= 200
+    assert len(stored_files(storage)) == 1
+
+
+def test_invalid_content_is_rejected_and_not_kept(
+    client: TestClient, storage: LocalStorage, queue: FakeQueue, webm: Path, too_long: Path
+) -> None:
+    for path in (webm, too_long):
+        response = upload(client, path)
+        assert response.status_code == 422
+        assert "Upload" in response.json()["detail"] or "MP4" in response.json()["detail"]
+    assert queue.jobs == []
+    assert stored_files(storage) == []
+
+
+def test_size_limit_holds_with_and_without_a_declared_length(
+    client: TestClient, storage: LocalStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes, "MAX_UPLOAD_BYTES", 1000)
+    headers = {"Content-Type": "application/octet-stream"}
+    chunks = (b"x" * 400 for _ in range(5))
+    for content in (b"x" * 1001, chunks):
+        response = client.post(
+            "/analyses", params={"filename": "a.mp4"}, content=content, headers=headers
+        )
+        assert response.status_code == 413
+    assert stored_files(storage) == []
+
+
+def test_other_websites_cannot_post_without_a_preflight(client: TestClient) -> None:
+    response = client.post(
+        "/analyses",
+        params={"filename": "a.mp4"},
+        content=b"x",
+        headers={"Content-Type": "text/plain"},
+    )
+    assert response.status_code == 415
+
+
+def test_queue_failure_leaves_nothing_behind(
+    client: TestClient, storage: LocalStorage, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    queue.down = True
+    assert upload(client, still_then_busy).status_code == 503
+    assert stored_files(storage) == []
+    with open_session() as session:
+        assert session.query(Analysis).count() == 0
+
+
+def test_video_supports_seeking(client: TestClient, still_then_busy: Path) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    response = client.get(f"/analyses/{analysis_id}/video", headers={"Range": "bytes=0-99"})
+    assert response.status_code == 206
+    assert response.content == still_then_busy.read_bytes()[:100]
+    assert response.headers["content-type"] == "video/mp4"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_delete_removes_the_row_and_every_file(
+    client: TestClient, storage: LocalStorage, still_then_busy: Path
+) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    assert client.delete(f"/analyses/{analysis_id}").status_code == 204
+    assert stored_files(storage) == []
+    assert client.get(f"/analyses/{analysis_id}").status_code == 404
+    assert client.get(f"/analyses/{analysis_id}/video").status_code == 404
+
+
+def test_a_crashed_job_is_reported_as_failed(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    queue.lost = True
+    body = client.get(f"/analyses/{analysis_id}").json()
+    assert body["status"] == "failed"
+    assert body["error"]
+
+
+def test_a_finished_analysis_is_never_marked_lost(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    with open_session() as session, session.begin():
+        row = session.get(Analysis, UUID(analysis_id))
+        assert row is not None
+        row.status = "done"
+    queue.lost = True
+    assert client.get(f"/analyses/{analysis_id}").json()["status"] == "done"
+
+
+def test_unknown_analysis_is_404(client: TestClient) -> None:
+    for response in (
+        client.get(f"/analyses/{uuid4()}"),
+        client.get(f"/analyses/{uuid4()}/video"),
+        client.delete(f"/analyses/{uuid4()}"),
+    ):
+        assert response.status_code == 404

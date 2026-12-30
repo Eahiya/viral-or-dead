@@ -1,13 +1,9 @@
 from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import Session
 
 from vod_api.settings import get_settings
-
-
-class Base(DeclarativeBase):
-    """Parent of every table model. Alembic reads its metadata."""
 
 
 @lru_cache
@@ -17,3 +13,7 @@ def get_engine() -> Engine:
         pool_pre_ping=True,
         connect_args={"connect_timeout": 2},
     )
+
+
+def open_session() -> Session:
+    return Session(get_engine(), expire_on_commit=False)

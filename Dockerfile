@@ -14,5 +14,6 @@ COPY packages packages
 COPY apps/api apps/api
 COPY apps/worker apps/worker
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
-RUN useradd --create-home vod
+# The folder must belong to vod, or the uploads volume starts out owned by root.
+RUN useradd --create-home vod && install -d -o vod -g vod /data/uploads
 USER vod
