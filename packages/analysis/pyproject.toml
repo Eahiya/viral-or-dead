@@ -2,7 +2,11 @@
 name = "vod-analysis"
 version = "0.0.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "numpy>=2.6.0",
+    "pydantic>=2.14.4",
+    "scenedetect-headless>=0.7",
+]
 
 [build-system]
 requires = ["hatchling"]
