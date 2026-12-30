@@ -1,7 +1,7 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 
-export type Stage = "visuals" | "audio" | "prediction";
+export type Stage = "visuals" | "audio" | "faces" | "text" | "speech" | "prediction";
 export type CurvePoint = { time: number; retention: number; low: number; high: number };
 export type Drop = {
   second: number;
@@ -13,7 +13,15 @@ export type SecondFeatures = {
   cuts: number;
   since_cut: number;
   motion: number;
+  face_present: boolean;
+  text_characters: number;
+  words: number | null;
   loudness_db: number | null;
+};
+export type Features = {
+  first_word_at: number | null;
+  first_text_at: number | null;
+  seconds: SecondFeatures[];
 };
 export type Prediction = {
   source: string;
@@ -24,7 +32,17 @@ export type Prediction = {
   average_watch_high: number;
   drops: Drop[];
 };
-export type Analysis = {
+export type Progress = {
+  status: "queued" | "running" | "done" | "failed";
+  stage: Stage | null;
+  progress: number;
+  error: string | null;
+};
+export type Content = {
+  speech: { words: { text: string }[] } | null;
+  text: { samples: { time: number; lines: { text: string }[] }[] } | null;
+};
+export type Analysis = Progress & {
   id: string;
   filename: string;
   video: {
@@ -34,10 +52,7 @@ export type Analysis = {
     has_audio: boolean;
     is_vertical: boolean;
   };
-  status: "queued" | "running" | "done" | "failed";
-  stage: Stage | null;
-  error: string | null;
-  features: SecondFeatures[] | null;
+  features: Features | null;
   prediction: Prediction | null;
 };
 
@@ -61,6 +76,46 @@ export async function fetchAnalysis(id: string): Promise<Loaded> {
   } catch {
     return { kind: "offline" };
   }
+}
+
+export async function fetchContent(id: string): Promise<Content | null> {
+  try {
+    const response = await fetch(`${API_URL}/analyses/${id}/content`, { cache: "no-store" });
+    return response.ok ? ((await response.json()) as Content) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function retryAnalysis(id: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_URL}/analyses/${id}/retry`, { method: "POST" });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Listens to real job events. Returns a function that stops listening. */
+export function followProgress(
+  id: string,
+  onProgress: (progress: Progress) => void,
+  onEnd: () => void,
+): () => void {
+  const source = new EventSource(`${API_URL}/analyses/${id}/events`);
+  source.onmessage = (event) => {
+    const progress = JSON.parse(event.data as string) as Progress;
+    onProgress(progress);
+    if (progress.status === "done" || progress.status === "failed") {
+      source.close();
+      onEnd();
+    }
+  };
+  source.onerror = () => {
+    source.close();
+    onEnd();
+  };
+  return () => source.close();
 }
 
 export async function deleteAnalysis(id: string): Promise<boolean> {

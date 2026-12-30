@@ -8,8 +8,8 @@ export default function Home() {
       </h1>
       <UploadZone />
       <p className="max-w-[65ch] text-muted">
-        The curve you get is a heuristic estimate. It comes from hand-set rules about cuts, motion
-        and loudness, and has not been tested against real viewers yet.
+        The curve you get is a heuristic estimate. It comes from hand-set rules about cuts, movement,
+        sound, speech and on-screen text, and has not been tested against real viewers yet.
       </p>
     </div>
   );

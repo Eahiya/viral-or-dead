@@ -7,42 +7,64 @@ import { useEffect, useState } from "react";
 import { RetentionChart } from "@/components/retention-chart";
 import {
   type Analysis,
+  type Content,
   deleteAnalysis,
+  type Features,
   fetchAnalysis,
+  fetchContent,
+  followProgress,
   type Loaded,
   OFFLINE,
   type Prediction,
-  type SecondFeatures,
-  type Stage,
+  retryAnalysis,
   videoUrl,
 } from "@/lib/api";
 import { formatShare, formatTime } from "@/lib/chart";
+import { textMoments } from "@/lib/content";
+import { stageRows } from "@/lib/stages";
 
-const POLL_MS = 1_000;
+const RECONNECT_MS = 2_000;
 
 export function Report({ id }: { id: string }) {
   const [loaded, setLoaded] = useState<Loaded>();
+  const [run, setRun] = useState(0);
 
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    let stopFollowing = () => {};
 
     async function load() {
       const next = await fetchAnalysis(id);
       if (stopped) return;
       setLoaded(next);
-      const finished =
-        next.kind === "missing" ||
-        (next.kind === "analysis" && ["done", "failed"].includes(next.analysis.status));
-      if (!finished) timer = setTimeout(load, POLL_MS);
+      if (next.kind === "offline") {
+        timer = setTimeout(load, RECONNECT_MS);
+      } else if (next.kind === "analysis" && ["queued", "running"].includes(next.analysis.status)) {
+        let finished = false;
+        stopFollowing = followProgress(
+          id,
+          (progress) => {
+            finished = progress.status === "done" || progress.status === "failed";
+            // The finished report is loaded whole below, so do not show it half ready.
+            if (!finished) {
+              setLoaded({ kind: "analysis", analysis: { ...next.analysis, ...progress } });
+            }
+          },
+          () => {
+            if (!stopped) timer = setTimeout(load, finished ? 0 : RECONNECT_MS);
+          },
+        );
+      }
     }
 
     void load();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      stopFollowing();
     };
-  }, [id]);
+  }, [id, run]);
 
   if (!loaded) return <Message title="Opening the report" />;
   if (loaded.kind === "offline") return <Message title="Can’t load the report" text={OFFLINE} />;
@@ -66,12 +88,15 @@ export function Report({ id }: { id: string }) {
           action="Try another video"
         />
         <div className="px-5 sm:px-10">
+          <RetryButton id={id} onRestart={() => setRun((n) => n + 1)} />
+        </div>
+        <div className="px-5 sm:px-10">
           <DeleteButton id={id} />
         </div>
       </>
     );
   }
-  if (!analysis.prediction || !analysis.features) return <Progress analysis={analysis} />;
+  if (!analysis.prediction || !analysis.features) return <Scan analysis={analysis} />;
   return (
     <Finished
       analysis={analysis}
@@ -95,29 +120,27 @@ function Message({ title, text, action }: { title: string; text?: string; action
   );
 }
 
-const STAGES: { stage: Stage; label: string }[] = [
-  { stage: "visuals", label: "Finding cuts and measuring motion" },
-  { stage: "audio", label: "Measuring loudness" },
-  { stage: "prediction", label: "Estimating the retention curve" },
-];
-
-function Progress({ analysis }: { analysis: Analysis }) {
-  const current = STAGES.findIndex((s) => s.stage === analysis.stage);
+function Scan({ analysis }: { analysis: Analysis }) {
   return (
-    <div role="status" className="px-5 pt-6 pb-10 sm:px-10 sm:pt-12">
-      <h1 className="font-display text-title font-extrabold text-balance">
+    <div className="px-5 pt-6 pb-10 sm:px-10 sm:pt-12">
+      <h1 role="status" className="font-display text-title font-extrabold text-balance">
         {analysis.status === "queued" ? "Waiting for the worker" : "Analysing your reel"}
       </h1>
       <ol className="mt-10 max-w-2xl">
-        {STAGES.map(({ stage, label }, index) => (
+        {stageRows(analysis, analysis.video.has_audio).map((row) => (
           <li
-            key={stage}
-            className={`flex justify-between gap-6 border-t border-rule py-3 ${
-              index > current ? "text-muted" : ""
+            key={row.stage}
+            className={`relative flex justify-between gap-6 border-t border-rule py-3 ${
+              row.stage === analysis.stage || row.share === 1 ? "" : "text-muted"
             }`}
           >
-            <span>{label}</span>
-            <span>{index < current ? "Done" : index === current ? "Running" : "Waiting"}</span>
+            <span>{row.label}</span>
+            <span className="shrink-0 tabular-nums">{row.state}</span>
+            <span
+              aria-hidden
+              className="absolute inset-x-0 -top-px h-px origin-left bg-ink transition-transform duration-(--duration-micro)"
+              style={{ transform: `scaleX(${row.share})` }}
+            />
           </li>
         ))}
       </ol>
@@ -132,7 +155,7 @@ function Finished({
 }: {
   analysis: Analysis;
   prediction: Prediction;
-  features: SecondFeatures[];
+  features: Features;
 }) {
   const { video } = analysis;
   const [worst] = prediction.drops;
@@ -194,7 +217,7 @@ function Finished({
         <p className="mt-2 max-w-[65ch] text-muted">
           {worst
             ? "Where the measured signals are estimated to cost the most viewers, beyond the usual loss for that second."
-            : "Cuts, motion and loudness stayed within the range the rules treat as normal."}
+            : "Everything measured stayed within the range the rules treat as normal."}
         </p>
         <ol className="mt-6">
           {prediction.drops.map((drop, index) => (
@@ -217,23 +240,95 @@ function Finished({
         </ol>
         {!video.has_audio && (
           <p className="mt-4 text-muted">
-            This video has no audio track, so loudness was not judged.
+            This video has no audio track, so sound and speech were not judged.
           </p>
         )}
       </section>
 
+      <FoundContent id={analysis.id} features={features} />
       <Measurements prediction={prediction} features={features} />
       <DeleteButton id={analysis.id} />
     </div>
   );
 }
 
+function FoundContent({ id, features }: { id: string; features: Features }) {
+  const [content, setContent] = useState<Content | null>();
+
+  useEffect(() => {
+    let stopped = false;
+    void fetchContent(id).then((found) => {
+      if (!stopped) setContent(found);
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [id]);
+
+  if (content === undefined) return null;
+  if (content === null) {
+    return <p className="mt-14 text-muted">The words in this video could not be loaded.</p>;
+  }
+  const words = content.speech?.words ?? [];
+  const moments = textMoments(content.text?.samples ?? []);
+  return (
+    <div className="mt-14 grid max-w-4xl gap-10 sm:grid-cols-2">
+      <section aria-labelledby="said">
+        <h2 id="said" className="text-lg font-semibold">
+          What was said
+        </h2>
+        {features.first_word_at !== null && (
+          <p className="mt-2 text-sm text-muted">
+            First word at <time>{formatTime(features.first_word_at)}</time>
+          </p>
+        )}
+        <p className="mt-3 max-h-80 overflow-y-auto break-words">
+          {words.length > 0
+            ? words.map((word) => word.text).join(" ")
+            : content.speech
+              ? "No speech was heard."
+              : "There is no audio track."}
+        </p>
+      </section>
+      <section aria-labelledby="written">
+        <h2 id="written" className="text-lg font-semibold">
+          What was on screen
+        </h2>
+        {moments.length === 0 && <p className="mt-3">No text was found.</p>}
+        <ol className="mt-3 max-h-80 overflow-y-auto">
+          {moments.map((moment) => (
+            <li key={moment.time} className="grid grid-cols-[3.5rem_1fr] py-1">
+              <time className="text-muted">{formatTime(moment.time)}</time>
+              <span className="min-w-0 break-words">{moment.text}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-3 text-sm text-muted">
+          Reading and listening are automatic and can be wrong.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+const COLUMNS = [
+  "Time",
+  "Still watching",
+  "Cuts",
+  "Since last cut",
+  "Motion",
+  "Face",
+  "Text characters",
+  "Words said",
+  "Loudness",
+];
+
 function Measurements({
   prediction,
   features,
 }: {
   prediction: Prediction;
-  features: SecondFeatures[];
+  features: Features;
 }) {
   return (
     <details className="mt-14 max-w-4xl">
@@ -241,10 +336,10 @@ function Measurements({
         Every second, as measured
       </summary>
       <div tabIndex={0} role="region" aria-label="Measurements" className="mt-4 overflow-x-auto">
-        <table className="w-full min-w-xl text-left text-sm">
+        <table className="w-full min-w-4xl text-left text-sm">
           <thead className="text-muted">
             <tr>
-              {["Time", "Still watching", "Cuts", "Since last cut", "Motion", "Loudness"].map(
+              {COLUMNS.map(
                 (heading) => (
                   <th key={heading} scope="col" className="py-2 pr-4 font-normal">
                     {heading}
@@ -254,7 +349,7 @@ function Measurements({
             </tr>
           </thead>
           <tbody className="font-mono tabular-nums">
-            {features.map((row, index) => (
+            {features.seconds.map((row, index) => (
               <tr key={row.second} className="border-t border-rule">
                 <th scope="row" className="py-2 pr-4 font-normal">
                   {formatTime(row.second)}
@@ -263,6 +358,9 @@ function Measurements({
                 <td>{row.cuts}</td>
                 <td>{row.since_cut.toFixed(1)} s</td>
                 <td>{(row.motion * 100).toFixed(1)}%</td>
+                <td>{row.face_present ? "Yes" : "No"}</td>
+                <td>{row.text_characters}</td>
+                <td>{row.words ?? "No audio"}</td>
                 <td>{row.loudness_db === null ? "No audio" : `${row.loudness_db.toFixed(0)} dB`}</td>
               </tr>
             ))}
@@ -271,6 +369,32 @@ function Measurements({
       </div>
       <p className="mt-4 text-sm text-muted">Rules version: {prediction.config_version}</p>
     </details>
+  );
+}
+
+function RetryButton({ id, onRestart }: { id: string; onRestart: () => void }) {
+  const [state, setState] = useState<"idle" | "starting" | "failed">("idle");
+
+  async function retry() {
+    setState("starting");
+    if (await retryAnalysis(id)) onRestart();
+    else setState("failed");
+  }
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={retry}
+        disabled={state === "starting"}
+        className="cursor-pointer bg-ink px-5 py-3 font-semibold text-ground"
+      >
+        {state === "starting" ? "Starting" : "Run the analysis again"}
+      </button>
+      <p role="alert" className="mt-2">
+        {state === "failed" && "It could not be started. Check System status, then try again."}
+      </p>
+    </div>
   );
 }
 
