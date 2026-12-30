@@ -1,0 +1,48 @@
+# A public copy with HTTPS and a login. See docs/deployment.md.
+# docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+
+x-storage: &storage
+  # Empty keeps videos in the uploads volume.
+  S3_BUCKET: ${S3_BUCKET:-}
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+  AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in .env, for example reels.example.com}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [web, api]
+
+  web:
+    # Only Caddy can be reached from outside.
+    ports: !reset []
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: /api
+
+  api:
+    ports: !reset []
+    environment:
+      <<: *storage
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env, at least 12 characters}
+      # Caddy is the only way in, and it replaces any address a visitor claims to have.
+      FORWARDED_ALLOW_IPS: "*"
+
+  worker:
+    environment:
+      <<: *storage
+
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env, letters and digits only}
+
+volumes:
+  caddy:

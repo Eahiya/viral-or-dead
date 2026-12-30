@@ -1,5 +1,6 @@
 # Start everything: docker compose up --build
-# Ports are bound to this computer only, because there is no login yet.
+# Ports are bound to this computer only, because this version has no login.
+# For a public copy, see docs/deployment.md.
 name: viral-or-dead
 
 x-python: &python

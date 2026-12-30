@@ -1,0 +1,28 @@
+# One address for the web app and the API, so the login cookie never leaves this site.
+# Caddy gets and renews the HTTPS certificate by itself.
+{$SITE_ADDRESS} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+		Referrer-Policy same-origin
+		X-Content-Type-Options nosniff
+		-Server
+		defer
+	}
+
+	handle_path /api/* {
+		# A little over the 200 MB the API accepts, so that its own message is the one people see.
+		request_body {
+			max_size 210MB
+		}
+		reverse_proxy api:8000 {
+			# Send live progress on at once.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		encode
+		reverse_proxy web:3000
+	}
+}
