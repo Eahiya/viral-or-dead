@@ -34,11 +34,44 @@ export type Prediction = {
   verdict: "viral" | "survives" | "dead";
   drops: Drop[];
 };
+export type Status = "queued" | "running" | "done" | "failed";
 export type Progress = {
-  status: "queued" | "running" | "done" | "failed";
+  status: Status;
   stage: Stage | null;
   progress: number;
   error: string | null;
+};
+export type Step = {
+  tool: string;
+  action: string;
+  time: number | null;
+  /** Null while the step is still running. */
+  finding: string | null;
+  ok: boolean;
+};
+export type Simulation = { duration: number; score: number; from_length: number; gain: number };
+export type Fix = {
+  second: number;
+  cause: string;
+  change: string;
+  operations: unknown[];
+  evidence: { signal: string; measured: string }[];
+  /** Null if the fix was not tested on its own. */
+  gain: number | null;
+};
+export type FixReport = {
+  source: string;
+  note: string | null;
+  fixes: Fix[];
+  before: number;
+  combined: Simulation | null;
+  caveat: string;
+};
+export type FixRun = {
+  status: Status;
+  error: string | null;
+  steps: Step[];
+  report: FixReport | null;
 };
 export type Word = { start: number; end: number; text: string };
 export type TextSample = { time: number; lines: { text: string }[] };
@@ -60,6 +93,9 @@ export type Analysis = Progress & {
   features: Features | null;
   prediction: Prediction | null;
 };
+
+export const isActive = ({ status }: { status: Status }) =>
+  status === "queued" || status === "running";
 
 export const OFFLINE = "The API isn’t answering. Check that every service is running.";
 
@@ -92,6 +128,29 @@ export async function fetchContent(id: string): Promise<Content | null> {
   }
 }
 
+/** Null when nobody has looked for fixes yet. */
+export async function fetchFixes(id: string): Promise<FixRun | null | "offline"> {
+  try {
+    const response = await fetch(`${API_URL}/analyses/${id}/fixes`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    return response.ok ? ((await response.json()) as FixRun | null) : "offline";
+  } catch {
+    return "offline";
+  }
+}
+
+export async function startFixes(id: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_URL}/analyses/${id}/fixes`, { method: "POST" });
+    // 409 means that it is already running, for example in another tab.
+    return response.ok || response.status === 409;
+  } catch {
+    return false;
+  }
+}
+
 export async function retryAnalysis(id: string): Promise<boolean> {
   try {
     const response = await fetch(`${API_URL}/analyses/${id}/retry`, { method: "POST" });
@@ -102,16 +161,25 @@ export async function retryAnalysis(id: string): Promise<boolean> {
 }
 
 /** Listens to real job events. Returns a function that stops listening. */
-export function followProgress(
+export const followProgress = (
   id: string,
   onProgress: (progress: Progress) => void,
   onEnd: () => void,
+) => follow(`${API_URL}/analyses/${id}/events`, onProgress, onEnd);
+
+export const followFixes = (id: string, onStep: (run: FixRun) => void, onEnd: () => void) =>
+  follow(`${API_URL}/analyses/${id}/fixes/events`, onStep, onEnd);
+
+function follow<State extends { status: Status }>(
+  url: string,
+  onState: (state: State) => void,
+  onEnd: () => void,
 ): () => void {
-  const source = new EventSource(`${API_URL}/analyses/${id}/events`);
+  const source = new EventSource(url);
   source.onmessage = (event) => {
-    const progress = JSON.parse(event.data as string) as Progress;
-    onProgress(progress);
-    if (progress.status === "done" || progress.status === "failed") {
+    const state = JSON.parse(event.data as string) as State;
+    onState(state);
+    if (!isActive(state)) {
       source.close();
       onEnd();
     }

@@ -4,6 +4,7 @@ import { motion, useMotionValueEvent, useReducedMotion } from "motion/react";
 import { Tabs } from "radix-ui";
 import { type RefObject, useEffect, useState, ViewTransition } from "react";
 
+import { Fixes } from "@/components/fixes";
 import { DRAW_SECONDS, Instrument, MARKER_STAGGER } from "@/components/instrument";
 import { Measurements } from "@/components/measurements";
 import { DeleteButton } from "@/components/report-actions";
@@ -69,6 +70,12 @@ export function Autopsy({ analysis, prediction, features }: Props) {
         </section>
       </div>
       <div className="mt-16 grid gap-14">
+        <Fixes
+          id={analysis.id}
+          duration={analysis.video.duration}
+          weakMoments={drops.length}
+          onSeek={playback.seek}
+        />
         <FoundContent content={content} features={features} duration={points.at(-1)!.time} />
         <Measurements prediction={prediction} features={features} />
         <div>
