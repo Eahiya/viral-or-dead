@@ -51,7 +51,7 @@ export function SystemCheck() {
 
       <PulseMonitor beats={beats} />
 
-      <div className="grid gap-12 px-5 py-10 sm:px-10 lg:grid-cols-[2fr_1fr] lg:gap-20">
+      <div className="max-w-4xl px-5 py-10 sm:px-10">
         <section aria-labelledby="services">
           <div className="flex items-baseline justify-between gap-4">
             <h2 id="services" className="text-lg font-semibold">
@@ -68,16 +68,6 @@ export function SystemCheck() {
               <Service key={row.label} {...row} />
             ))}
           </ul>
-        </section>
-
-        <section aria-labelledby="next">
-          <h2 id="next" className="text-lg font-semibold">
-            No predictions yet
-          </h2>
-          <p className="mt-4 max-w-[60ch] text-muted">
-            This build only proves the parts are connected. Uploading a reel and seeing its
-            retention curve comes in Phase 1.
-          </p>
         </section>
       </div>
     </>

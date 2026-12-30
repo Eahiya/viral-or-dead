@@ -1,3 +1,5 @@
+import { API_URL } from "./api";
+
 export type ServiceName = "database" | "queue" | "worker" | "ffmpeg";
 
 export type HealthReport = {
@@ -8,8 +10,6 @@ export type HealthReport = {
 
 /** null means the API itself did not answer. */
 export type HealthResult = HealthReport | null;
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export async function fetchHealth(): Promise<HealthResult> {
   try {
