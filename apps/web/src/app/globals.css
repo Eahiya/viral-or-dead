@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. Components use these names and never raw values.
+ * alive and dead carry meaning only. Never use them as decoration, and always
+ * pair them with a shape or a word so colour is not the only signal.
+ */
+@theme {
+  --color-*: initial;
+  --color-ground: #101010;
+  --color-panel: #1a1a19;
+  --color-rule: #34322f;
+  --color-ink: #f3eee4;
+  --color-muted: #a9a399;
+  --color-alive: #35d07f;
+  --color-dead: #ff5a4a;
+
+  --font-display: "Anybody Variable", sans-serif;
+  --font-sans: "Schibsted Grotesk Variable", sans-serif;
+  --font-mono: "Commit Mono", monospace;
+
+  --text-title: clamp(2.5rem, 7.5vw, 6.5rem);
+  --text-title--line-height: 0.95;
+  --text-title--letter-spacing: -0.02em;
+
+  --ease-instrument: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root {
+  --duration-micro: 200ms;
+  --duration-scene: 500ms;
+  --duration-trace: 1200ms;
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    @apply bg-ground font-sans text-ink antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 4px;
+  }
+  code,
+  time {
+    @apply font-mono tabular-nums;
+  }
+}
+
+@keyframes trace {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
+@utility animate-trace {
+  animation: trace var(--duration-scene) linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
