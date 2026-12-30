@@ -23,9 +23,19 @@ export type Features = {
   first_text_at: number | null;
   seconds: SecondFeatures[];
 };
+/** What three parts of the rules are multiplied by, learned from real reels. */
+export type Calibration = {
+  version: number;
+  reels: number;
+  base: number;
+  opening: number;
+  signals: number;
+};
 export type Prediction = {
   source: string;
   config_version: string;
+  /** Null for the rules as they were written. */
+  calibration: Calibration | null;
   points: CurvePoint[];
   average_watch: number;
   average_watch_low: number;
@@ -98,6 +108,63 @@ export type Analysis = Progress & {
   prediction: Prediction | null;
 };
 
+/** Shares run from 0 to 1. */
+export type Insights = {
+  average_watch?: number | null;
+  skip_rate?: number | null;
+  skip_second?: number;
+  retention?: { time: number; share: number }[] | null;
+};
+export type Reel = {
+  id: string;
+  created_at: string;
+  filename: string;
+  duration: number;
+  status: Status;
+  source: string | null;
+  score: number | null;
+  verdict: Prediction["verdict"] | null;
+  locked_at: string | null;
+  insights: Insights | null;
+};
+export type Lock = { locked_at: string | null; has_results: boolean };
+export type Entry = {
+  id: string;
+  title: string;
+  locked_at: string;
+  video_deleted: boolean;
+  prediction: Prediction;
+  insights: Insights | null;
+  results_at: string | null;
+  outcome: { predicted_skip: number | null; inside: boolean; judged_by: string } | null;
+};
+export type Method = "calibrated" | "heuristic" | "average_curve" | "duration_only";
+export type MethodScore = {
+  method: Method;
+  mismatch: number;
+  retention_error: number | null;
+  watch_error: number | null;
+  drops_found: number;
+};
+export type CalibrationRun = {
+  created_at: string;
+  calibration: Calibration;
+  evaluation: {
+    reels: number;
+    with_graph: number;
+    with_watch: number;
+    with_drop: number;
+    scores: MethodScore[];
+  };
+  in_use: boolean;
+};
+export type Scoreboard = {
+  entries: Entry[];
+  reels_with_results: number;
+  min_reels: number;
+  latest: CalibrationRun | null;
+};
+
 export const isActive = ({ status }: { status: Status }) =>
   status === "queued" || status === "running";
 
@@ -131,6 +198,43 @@ export async function fetchContent(id: string): Promise<Content | null> {
     return null;
   }
 }
+
+export const fetchReels = () => fetchRun<Reel[]>(`${API_URL}/reels`) as Promise<Reel[] | "offline">;
+export const fetchScoreboard = () =>
+  fetchRun<Scoreboard>(`${API_URL}/scoreboard`) as Promise<Scoreboard | "offline">;
+export const fetchLock = (id: string) =>
+  fetchRun<Lock>(`${API_URL}/analyses/${id}/lock`) as Promise<Lock | "offline">;
+
+/** Sends something and returns what is wrong, one line for each problem. Empty when it worked. */
+async function send(url: string, options: RequestInit): Promise<string[]> {
+  try {
+    const response = await fetch(url, options);
+    if (response.ok) return [];
+    const detail: unknown = ((await response.json()) as { detail?: unknown }).detail;
+    if (typeof detail === "string") return [detail];
+    if (Array.isArray(detail) && detail.every((d) => typeof d === "string")) return detail;
+    return ["This was not accepted. Check what you entered."];
+  } catch {
+    return [OFFLINE];
+  }
+}
+
+export const saveInsights = (id: string, insights: Insights) =>
+  send(`${API_URL}/analyses/${id}/insights`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(insights),
+  });
+export const lockPrediction = (id: string) =>
+  send(`${API_URL}/analyses/${id}/lock`, { method: "POST" });
+export const calibrate = () => send(`${API_URL}/calibrations`, { method: "POST" });
+export const importCsv = (file: File) =>
+  send(`${API_URL}/reels/import`, {
+    method: "POST",
+    headers: { "Content-Type": "text/csv" },
+    body: file,
+  });
+export const CSV_URL = `${API_URL}/reels.csv`;
 
 /** Null when nobody has started one yet. */
 export const fetchFixes = (id: string) => fetchRun<FixRun>(`${API_URL}/analyses/${id}/fixes`);

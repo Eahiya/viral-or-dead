@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { UploadZone } from "@/components/upload-zone";
 
 export default function Home() {
@@ -8,8 +10,12 @@ export default function Home() {
       </h1>
       <UploadZone />
       <p className="max-w-[65ch] text-muted">
-        The curve you get is a heuristic estimate. It comes from hand-set rules about cuts, movement,
-        sound, speech and on-screen text, and has not been tested against real viewers yet.
+        The curve you get is an estimate. It comes from hand-set rules about cuts, movement, sound, speech
+        and on-screen text. The{" "}
+        <Link href="/scoreboard" className="text-ink underline underline-offset-4">
+          scoreboard
+        </Link>{" "}
+        shows how far it has been checked against real viewers.
       </p>
     </div>
   );

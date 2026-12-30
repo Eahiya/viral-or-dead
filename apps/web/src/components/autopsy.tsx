@@ -4,6 +4,7 @@ import { motion, useMotionValueEvent, useReducedMotion } from "motion/react";
 import { Tabs } from "radix-ui";
 import { type RefObject, useEffect, useState, ViewTransition } from "react";
 
+import { Challenge } from "@/components/challenge";
 import { Fixes } from "@/components/fixes";
 import { DRAW_SECONDS, Instrument, MARKER_STAGGER } from "@/components/instrument";
 import { Measurements } from "@/components/measurements";
@@ -59,7 +60,10 @@ export function Autopsy({ analysis, prediction, features }: Props) {
           <p className="mt-3 max-w-[75ch] text-sm text-muted">
             Beats shrink as viewers leave and stop at a predicted drop. The shaded band shows how far
             the curve moves if the rules are too harsh or too kind. It is not a statistical
-            confidence interval, and the rules are hand-set and untested against real viewers.
+            confidence interval.{" "}
+            {prediction.calibration
+              ? `The rules were adjusted to the real results of ${prediction.calibration.reels} reels.`
+              : "The rules are hand-set and were not adjusted to real viewers."}
           </p>
           <WeakMoments drops={drops} selected={selected} onSelect={select} />
           {!analysis.video.has_audio && (
@@ -76,6 +80,7 @@ export function Autopsy({ analysis, prediction, features }: Props) {
           weakMoments={drops.length}
           onSeek={playback.seek}
         />
+        <Challenge id={analysis.id} />
         <FoundContent content={content} features={features} duration={points.at(-1)!.time} />
         <Measurements prediction={prediction} features={features} />
         <div>

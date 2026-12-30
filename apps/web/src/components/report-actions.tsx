@@ -66,13 +66,51 @@ export function MakeCutButton({ id, onStart }: { id: string; onStart?: () => voi
 
 export function DeleteButton({ id }: { id: string }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [state, setState] = useState<"idle" | "deleting" | "failed">("idle");
+  return (
+    <Confirm
+      action="Delete video and report"
+      busy="Deleting"
+      title="Delete this video and its report?"
+      text="The video and everything measured from it are removed. This cannot be undone. If you locked the prediction, it stays on the scoreboard with its results."
+      cancel="Keep it"
+      run={async () => {
+        if (!(await deleteAnalysis(id))) {
+          return "Nothing was deleted, because the API did not answer. Try again.";
+        }
+        router.push("/");
+        return null;
+      }}
+    />
+  );
+}
 
-  async function remove() {
-    setState("deleting");
-    if (await deleteAnalysis(id)) router.push("/");
-    else setState("failed");
+/** A button for something that cannot be undone. It asks first. */
+export function Confirm({
+  action,
+  busy,
+  title,
+  text,
+  cancel,
+  run,
+}: {
+  action: string;
+  busy: string;
+  title: string;
+  text: string;
+  cancel: string;
+  /** Returns what went wrong, or null. */
+  run: () => Promise<string | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function confirm() {
+    setRunning(true);
+    const found = await run();
+    setRunning(false);
+    setProblem(found);
+    if (!found) setOpen(false);
   }
 
   return (
@@ -80,37 +118,32 @@ export function DeleteButton({ id }: { id: string }) {
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        setState("idle");
+        setProblem(null);
       }}
     >
       <AlertDialog.Trigger className="cursor-pointer border border-rule px-5 py-3 hover:border-ink">
-        Delete video and report
+        {action}
       </AlertDialog.Trigger>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 bg-ground/80" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 w-[min(28rem,calc(100vw-2.5rem))] -translate-1/2 border border-muted bg-panel p-6">
-          <AlertDialog.Title className="text-xl font-semibold">
-            Delete this video and its report?
-          </AlertDialog.Title>
-          <AlertDialog.Description className="mt-2 text-muted">
-            The video and everything measured from it are removed. This cannot be undone.
-          </AlertDialog.Description>
+        <AlertDialog.Overlay className="fixed inset-0 z-10 bg-ground/80" />
+        <AlertDialog.Content className="fixed top-1/2 left-1/2 z-10 w-[min(28rem,calc(100vw-2.5rem))] -translate-1/2 border border-muted bg-panel p-6">
+          <AlertDialog.Title className="text-xl font-semibold">{title}</AlertDialog.Title>
+          <AlertDialog.Description className="mt-2 text-muted">{text}</AlertDialog.Description>
           <div className="mt-6 flex flex-wrap gap-4">
             <AlertDialog.Cancel className="cursor-pointer border border-rule px-4 py-2 hover:border-ink">
-              Keep it
+              {cancel}
             </AlertDialog.Cancel>
             <button
               type="button"
-              onClick={remove}
-              disabled={state === "deleting"}
+              onClick={confirm}
+              disabled={running}
               className="cursor-pointer bg-ink px-4 py-2 font-semibold text-ground"
             >
-              {state === "deleting" ? "Deleting" : "Delete video and report"}
+              {running ? busy : action}
             </button>
           </div>
           <p role="alert" className="mt-2">
-            {state === "failed" &&
-              "Nothing was deleted, because the API did not answer. Try again."}
+            {problem}
           </p>
         </AlertDialog.Content>
       </AlertDialog.Portal>
