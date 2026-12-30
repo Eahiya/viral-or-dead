@@ -8,7 +8,7 @@ from importlib.resources import files
 
 from pydantic import BaseModel
 
-from vod_analysis.features import SecondFeatures
+from vod_analysis import Features, SecondFeatures
 from vod_model.hazard import average_watch_time, retention_curve
 from vod_model.schema import CurvePoint, Drop, Evidence, Prediction, SignalName
 
@@ -33,6 +33,7 @@ class HeuristicConfig(BaseModel):
     base: float
     opening: list[float]
     hook_multiplier: float
+    speech_relief: float
     max_hazard: float
     band_low_factor: float
     band_high_factor: float
@@ -52,7 +53,29 @@ def usual_loudness(rows: Sequence[SecondFeatures]) -> float | None:
     return statistics.median(audible) if audible else None
 
 
-def measure(row: SecondFeatures, usual_db: float | None) -> dict[SignalName, tuple[float, str]]:
+def clock(seconds: float) -> str:
+    return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
+
+
+def describe_silence(row: SecondFeatures, features: Features) -> str:
+    """Say when the message does arrive, if it is still to come."""
+    coming = [
+        (time, f"the first {what} comes at {clock(time)}")
+        for time, what in (
+            (features.first_text_at, "on-screen text"),
+            (features.first_word_at, "spoken word"),
+        )
+        if time is not None
+    ]
+    if coming and min(coming)[0] >= row.second + row.length:
+        return f"Nothing said or written yet; {min(coming)[1]}"
+    said = "Little" if row.speech_share else "Nothing"
+    return f"{said} said and no text on screen"
+
+
+def measure(
+    row: SecondFeatures, features: Features, usual_db: float | None
+) -> dict[SignalName, tuple[float, str]]:
     """The value each rule looks at, with the wording shown as evidence."""
     values: dict[SignalName, tuple[float, str]] = {
         "static_shot": (row.since_cut, f"No cut for {row.since_cut:.1f} s"),
@@ -67,11 +90,14 @@ def measure(row: SecondFeatures, usual_db: float | None) -> dict[SignalName, tup
         else:
             gap = usual_db - row.loudness_db
             values["quiet"] = (gap, f"Sound is {gap:.0f} dB below its usual level")
+    if row.speech_share is not None and not row.text_present:
+        values["no_message"] = (1 - row.speech_share, describe_silence(row, features))
     return values
 
 
-def predict(rows: Sequence[SecondFeatures]) -> Prediction:
+def predict(features: Features) -> Prediction:
     config = load_config()
+    rows = features.seconds
     usual_db = usual_loudness(rows)
     expected: list[float] = []
     hazards: list[float] = []
@@ -81,9 +107,11 @@ def predict(rows: Sequence[SecondFeatures]) -> Prediction:
         opening = config.opening[row.second] if row.second < len(config.opening) else 0.0
         multiplier = config.hook_multiplier if row.in_hook else 1.0
         found: list[tuple[float, Evidence]] = []
-        for signal, (value, wording) in measure(row, usual_db).items():
+        for signal, (value, wording) in measure(row, features, usual_db).items():
             rule = config.signals[signal]
             added = rule.weight * rule.strength(value) * multiplier
+            if signal in ("static_shot", "low_motion"):
+                added *= 1 - config.speech_relief * (row.speech_share or 0.0)
             if added > 0:
                 found.append((added, Evidence(signal=signal, measured=wording)))
         found.sort(key=lambda item: item[0], reverse=True)

@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-SignalName = Literal["static_shot", "low_motion", "quiet"]
+SignalName = Literal["static_shot", "low_motion", "quiet", "no_message"]
 
 
 class CurvePoint(BaseModel):
