@@ -26,7 +26,7 @@ export function summarise(
   }
   if (fixes.length > 0) {
     return {
-      title: "No tested edit improved the prediction.",
+      title: "No edit to recommend.",
       detail: "These changes need new footage or sound, so their effect could not be tested.",
     };
   }
@@ -37,5 +37,5 @@ export function summarise(
 
 export function describeGain(gain: number | null, operations: number): string {
   if (operations === 0) return "Not tested";
-  return gain === null ? "Tested together with the others" : formatPoints(gain);
+  return gain === null ? "Tested together with the others" : `${formatPoints(gain)} of the share watched`;
 }

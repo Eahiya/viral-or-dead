@@ -106,6 +106,14 @@ def test_a_dull_stretch_plays_faster_but_never_while_someone_talks(pretend: Pret
     assert all(not fix.operations for fix in report.fixes)
 
 
+def test_a_stretch_with_much_to_read_is_not_sped_up(pretend: Pretend) -> None:
+    pretend(lambda ops: 0.1)
+    texts = dict.fromkeys(range(12), "Three habits that changed how I work every day")
+    report, steps = run(make_case(texts=texts, still=range(5, 12)))
+    assert "simulate_edit" not in [s.tool for s in steps]
+    assert report.fixes and all(not fix.operations for fix in report.fixes)
+
+
 def test_quiet_sound_gives_advice(pretend: Pretend) -> None:
     report, _ = run(make_case(words=talking((0, 12)), quiet=[6]))
     assert [(f.second, f.change) for f in report.fixes] == [(6, "Bring the sound up at 0:06.")]

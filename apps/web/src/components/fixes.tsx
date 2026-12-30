@@ -165,9 +165,9 @@ function FixList({ fixes, onSeek }: { fixes: Fix[]; onSeek: Seek }) {
             <p className="mt-1 max-w-[60ch] break-words">{fix.cause}</p>
             <dl className="mt-4 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-2">
               <dt className="text-muted">Measured</dt>
-              <dd className="flex flex-wrap gap-x-3">
+              <dd className="flex gap-x-3">
                 <TimeButton time={fix.second} onSeek={onSeek} />
-                <span className="min-w-0">{fix.evidence.map((e) => e.measured).join(". ")}</span>
+                <span className="min-w-0">{fix.evidence.map((e) => `${e.measured}.`).join(" ")}</span>
               </dd>
               <dt className="text-muted">Predicted</dt>
               <dd className={fix.gain === null ? "text-muted" : undefined}>
@@ -187,7 +187,7 @@ function TimeButton({ time, onSeek }: { time: number; onSeek: Seek }) {
       type="button"
       onClick={() => onSeek(time)}
       aria-label={`Show ${formatTime(time)} in the video`}
-      className="cursor-pointer self-start underline decoration-muted underline-offset-4 hover:decoration-ink"
+      className="cursor-pointer self-start justify-self-start underline decoration-muted underline-offset-4 hover:decoration-ink"
     >
       <time>{formatTime(time)}</time>
     </button>

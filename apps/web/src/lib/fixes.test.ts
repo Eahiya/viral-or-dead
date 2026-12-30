@@ -48,6 +48,6 @@ describe("describeGain", () => {
   it("never shows a number that was not tested", () => {
     expect(describeGain(null, 0)).toBe("Not tested");
     expect(describeGain(null, 1)).toBe("Tested together with the others");
-    expect(describeGain(0.05, 1)).toBe("+5.0 points");
+    expect(describeGain(0.05, 1)).toBe("+5.0 points of the share watched");
   });
 });

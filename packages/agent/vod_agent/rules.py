@@ -21,6 +21,7 @@ from vod_analysis.edits import (
     InvalidPlan,
     Remove,
     Speed,
+    clock,
     compile_plan,
 )
 from vod_model import Drop, assess
@@ -34,6 +35,8 @@ MAX_SHARE = 1 / 3
 MAX_FAST_SECONDS = 6
 FASTER = 1.5
 TALKING = 0.2
+# About four words, which can be read at a glance. Longer text needs its time on screen.
+GLANCE_CHARACTERS = 20
 # Text that appears this close to the first spoken word is a caption, not a hook.
 CAPTION_SECONDS = 1.0
 
@@ -96,11 +99,11 @@ def message_ideas(case: Case, drop: Drop) -> Iterator[Idea]:
     end = gap.end - (MARGIN if gap.end < duration else 0)
     if MIN_REMOVED <= end - start <= duration * MAX_SHARE:
         change = (
-            f"Start at {short_clock(end)}, just before the first words."
+            f"Start at {clock(end)}, just before the first words."
             if start == 0
-            else f"End at {short_clock(start)}, just after the last words."
+            else f"End at {clock(start)}, just after the last words."
             if end == duration
-            else f"Cut the gap from {short_clock(start)} to {short_clock(end)}."
+            else f"Cut the gap from {clock(start)} to {clock(end)}."
         )
         yield Idea(
             f"Nothing is said or written for {gap.end - gap.start:.1f} s.",
@@ -110,10 +113,11 @@ def message_ideas(case: Case, drop: Drop) -> Iterator[Idea]:
 
 
 def picture_ideas(case: Case, drop: Drop) -> Iterator[Idea]:
-    """Speed up a dull stretch, but never while someone talks."""
+    """Speed up a dull stretch, but never while someone talks or there is much to read."""
     weak = [
         any(e.signal in ("static_shot", "low_motion") for e in a.evidence)
         and (row.speech_share or 0) < TALKING
+        and row.text_characters <= GLANCE_CHARACTERS
         for a, row in zip(assess(case.features), case.features.seconds, strict=True)
     ]
     if not weak[drop.second]:
