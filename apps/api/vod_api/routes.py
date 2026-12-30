@@ -5,9 +5,8 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import delete, update
@@ -214,15 +213,8 @@ def read_content(row: Annotated[Analysis, Depends(find)]) -> Content:
 
 
 @router.get("/{analysis_id}/video")
-def read_video(analysis_id: UUID) -> FileResponse:
-    path = storage.get_storage().local_path(find(analysis_id).video_key)
-    if not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "The video file is missing.")
-    return FileResponse(
-        path,
-        media_type="video/mp4",
-        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private"},
-    )
+def read_video(analysis_id: UUID) -> Response:
+    return storage.send_video(find(analysis_id).video_key, "The video file is missing.")
 
 
 @router.delete("/{analysis_id}", status_code=status.HTTP_204_NO_CONTENT)

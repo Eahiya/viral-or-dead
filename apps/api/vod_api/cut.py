@@ -2,11 +2,11 @@
 
 from collections.abc import AsyncIterable
 from pathlib import PurePath
-from typing import Annotated, Literal
+from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -20,6 +20,7 @@ from vod_api.runs import current, follow, start
 from vod_model import Prediction
 
 LOST_JOB = "Making the new cut stopped before it finished. Start it again."
+MISSING = "There is no new cut of this video."
 NOT_STARTED = "The new cut could not be started, because the job queue is not running."
 
 router = APIRouter(prefix="/analyses/{analysis_id}/cut")
@@ -87,20 +88,18 @@ async def stream_cut(
 
 
 @router.get("/video")
-def read_cut_video(analysis_id: UUID, save: bool = False) -> FileResponse:
+def read_cut_video(analysis_id: UUID, save: bool = False) -> Response:
     with open_session() as session:
         row = session.get(Analysis, analysis_id)
         run = session.get(CutRun, analysis_id)
-    path = storage.get_storage().local_path(row.cut_key) if row else None
-    if row is None or path is None or run is None or run.status != "done" or not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "There is no new cut of this video.")
-    how: Literal["attachment", "inline"] = "attachment" if save else "inline"
-    return FileResponse(
-        path,
-        media_type="video/mp4",
-        # Only a suggestion to the browser. The stored file keeps its random name.
-        filename=f"{PurePath(row.filename).stem or 'video'} new cut.mp4",
-        content_disposition_type=how,
+    if row is None or run is None or run.status != "done":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MISSING)
+    # Only a suggestion to the browser. The stored file keeps its random name.
+    name = quote(f"{PurePath(row.filename).stem or 'video'} new cut.mp4")
+    return storage.send_video(
+        row.cut_key,
+        MISSING,
+        disposition=f"{'attachment' if save else 'inline'}; filename*=utf-8''{name}",
         # Searching for fixes again can replace the file at this address.
-        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache"},
+        cache="private, no-cache",
     )

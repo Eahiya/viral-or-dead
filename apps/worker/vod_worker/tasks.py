@@ -112,12 +112,13 @@ def run(analysis_id: UUID) -> None:
         row = session.get(Analysis, analysis_id)
     if row is None:
         raise Deleted
-    features: Features = measure(
-        storage.get_storage().local_path(row.video_key),
-        VideoInfo.model_validate(row.video),
-        StoredSteps(analysis_id),
-        ProgressReporter(partial(save, analysis_id)),
-    )
+    with storage.get_storage().local_copy(row.video_key) as path:
+        features: Features = measure(
+            path,
+            VideoInfo.model_validate(row.video),
+            StoredSteps(analysis_id),
+            ProgressReporter(partial(save, analysis_id)),
+        )
     save(analysis_id, stage="prediction", progress=0)
     prediction = predict(features, current_calibration())
     save(analysis_id, features=features.model_dump(), prediction=prediction.model_dump())
@@ -148,9 +149,15 @@ def run_fixes(analysis_id: UUID) -> None:
         row = session.get(Analysis, analysis_id)
     if row is None:
         raise Deleted
+    with storage.get_storage().local_copy(row.video_key) as path:
+        search(row, path)
+
+
+def search(row: Analysis, path: Path) -> None:
+    analysis_id = row.id
     content = load_content(analysis_id)
     case = Case(
-        path=storage.get_storage().local_path(row.video_key),
+        path=path,
         info=VideoInfo.model_validate(row.video),
         features=Features.model_validate(row.features),
         prediction=Prediction.model_validate(row.prediction),
@@ -206,7 +213,8 @@ def run_cut(analysis_id: UUID) -> None:
     with tempfile.TemporaryDirectory(prefix="vod-cut-") as folder:
         made = Path(folder) / "cut.mp4"
         cut = compile_plan(combined.operations, info.duration)
-        render_final(files.local_path(row.video_key), info, cut, made, partial(report, "rendering"))
+        with files.local_copy(row.video_key) as source:
+            render_final(source, info, cut, made, partial(report, "rendering"))
         # The finished file is measured, so the comparison is about what can be downloaded.
         new_info = probe(made)
         before = Prediction.model_validate(row.prediction)
