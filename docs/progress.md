@@ -5,7 +5,7 @@
 - [x] **Phase 2, Full analysis:** speech, text, faces, caching, live progress
 - [x] **Phase 3, Hero UI:** scan and autopsy screens
 - [x] **Phase 4, Agent:** tools, loop, limits, trace, report, no-key fallback
-- [ ] **Phase 5, Fix it:** rendering, simulation, comparison, download
+- [x] **Phase 5, Fix it:** rendering, simulation, comparison, download
 - [ ] **Phase 6, Truth:** insights, calibration, evaluation, locked predictions, scoreboard
 - [ ] **Phase 7, Ship:** landing page, login, rate limits, deployment
 
@@ -31,5 +31,9 @@
 - Testing three edits of a 90 s video took about a minute and a half. The report can be read meanwhile.
 - The report was checked in Chromium only. Some phones record HEVC video, which not every browser can
   play; the report then says so and still works.
+- The new cut is at most 1080 by 1920 and 60 frames per second. HDR video, which many phones record, is
+  untested and may come out with different colours.
+- Making the new cut of an 84 s full-size test video took about 70 s, because it is also measured again.
+- Edits are all or nothing: a creator cannot yet leave out one of the fixes or change a time.
 - There is no list of past analyses until Phase 6. A report is reachable only by its address.
 - There are no automated browser tests. The flow was checked by script and by eye.

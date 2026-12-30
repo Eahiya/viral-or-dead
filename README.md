@@ -3,9 +3,10 @@
 Upload a short vertical video and see the second viewers are predicted to swipe away, why, and how a
 different cut might hold them longer.
 
-**Status: Phase 4.** Upload a reel, watch the scan, and get a report where the video, the predicted
+**Status: Phase 5.** Upload a reel, watch the scan, and get a report where the video, the predicted
 retention curve and a timeline of cuts, speech, text and sound move together. Below it are up to three
-fixes, tested on a copy of the video, and every step that led to them. The curve is a heuristic
+fixes, tested on a copy of the video, and every step that led to them. "Fix it" renders the new cut, plays
+it beside the original with both curves on one chart, and lets you download it. The curve is a heuristic
 estimate: its rules are hand-set and have not been tested against real viewers.
 
 ## Run it

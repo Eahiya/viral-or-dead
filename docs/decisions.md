@@ -35,3 +35,8 @@
 | Looking for fixes is a separate job with lower priority | The report opens as soon as the analysis is done, and new uploads go first. |
 | No default model name | Which model to pay for is the owner's choice, and names change. A key without a model uses the rules and says why. |
 | Text over 20 characters is never sped up | The prediction would rise, but viewers could not finish reading. |
+| The finished cut is measured again, not only the quick copy | The comparison then describes the file people download. |
+| The two cuts share one clock from the start | It shows how long a viewer has waited in each. Matching scenes would hide what the edit does. |
+| The compared curves are plain lines, without heartbeats | Beats on two crossing curves could not be told apart. The new cut is solid green and the original dashed. |
+| Each piece of an edit opens the video by itself | Moving a late piece to the front would otherwise keep minutes of full-size frames in memory. |
+| Searching for fixes again drops the new cut | It was made from edits that may no longer be recommended. |
