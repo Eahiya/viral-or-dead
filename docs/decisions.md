@@ -14,3 +14,11 @@
 | No audio track means unknown, a silent track means quiet | A missing track is not evidence that viewers leave. |
 | `scenedetect-headless` instead of `scenedetect` | Same project and author, without desktop display libraries a server does not need. |
 | API and worker tests use SQLite in memory | Tests run without services. The migration was checked against the models on PostgreSQL. |
+| faster-whisper `base` model, built into the image | Fast enough on a laptop CPU, handles many languages, and needs no download on first use. To use another, change the download and `WHISPER_MODEL` in the `Dockerfile`. |
+| One speech retry instead of five | Whisper retries repeated phrases. On a looping test clip this was three times faster with the same words. |
+| RapidOCR instead of Tesseract | Its models ship in the package and it read styled overlay text correctly in a trial. |
+| YuNet face detector stored in the repository | 320 KB, BSD licence, about 10 ms per frame, and no download step. |
+| Text and faces are sampled twice a second in the hook, then once a second | Reading text is slow. Frames that barely change reuse the previous result. |
+| Each step's result is stored with a version | Running an analysis again skips finished steps. Changing a step's version makes only that step run again. |
+| Live updates carry the state in the database, not the message | A lost message can delay the page but never make it show something untrue. |
+| Only counted progress is shown as a percentage | Steps that cannot count their work say "Running". |

@@ -1,11 +1,12 @@
 # Model card
 
-## Current model: `heuristic-1`
+## Current model: `heuristic-2`
 
 **What it is:** hand-set rules in `packages/model/vod_model/heuristic.toml`. It has not been trained,
 calibrated or evaluated, so there are no accuracy figures to report.
 
-**Input:** time since the last cut, motion and loudness for each second.
+**Input:** time since the last cut, motion, loudness, speech and on-screen text for each second.
+Faces, brightness, contrast, beats and loop similarity are measured but not used.
 
 **Output:** the chance of leaving during each second, turned into a retention curve that can never rise.
 

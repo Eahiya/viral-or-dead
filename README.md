@@ -3,12 +3,14 @@
 Upload a short vertical video and see the second viewers are predicted to swipe away, why, and how a
 different cut might hold them longer.
 
-**Status: Phase 1.** Upload a reel and get a heuristic retention curve based on cuts, motion and loudness.
+**Status: Phase 2.** Upload a reel and get a heuristic retention curve based on cuts, motion, sound, speech
+and on-screen text.
 The rules are hand-set and have not been tested against real viewers.
 
 ## Run it
 
-You need Docker with Compose. No API key is required.
+You need Docker with Compose and about 4 GB of free disk space. No API key is required. The first build
+downloads a 145 MB speech model from Hugging Face; after that, analysis runs entirely on your computer.
 
 ```bash
 docker compose up --build
