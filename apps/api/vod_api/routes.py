@@ -18,7 +18,17 @@ from vod_api.content import Content, load_content
 from vod_api.db import open_session
 from vod_api.events import ChangeSource, get_changes
 from vod_api.jobs import JobQueue, QueueUnavailable, get_queue
-from vod_api.models import ACTIVE, Analysis, CutRun, FixRun, Stage, Status, StepResult
+from vod_api.models import (
+    ACTIVE,
+    Analysis,
+    CutRun,
+    FixRun,
+    LockedPrediction,
+    RealResults,
+    Stage,
+    Status,
+    StepResult,
+)
 from vod_model import Prediction
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
@@ -108,6 +118,9 @@ def remove(row: Analysis) -> None:
         session.execute(delete(CutRun).where(CutRun.analysis_id == row.id))
         session.execute(delete(FixRun).where(FixRun.analysis_id == row.id))
         session.execute(delete(StepResult).where(StepResult.analysis_id == row.id))
+        # A locked prediction stays on the scoreboard with its results, so misses cannot vanish.
+        if session.get(LockedPrediction, row.id) is None:
+            session.execute(delete(RealResults).where(RealResults.analysis_id == row.id))
         session.execute(delete(Analysis).where(Analysis.id == row.id))
     # Again, for a new cut that the worker stored in between. It cannot store one after this.
     storage.get_storage().delete_folder(row.folder)

@@ -51,6 +51,42 @@ class Analysis(Base):
         return f"{self.folder}/cut.mp4"
 
 
+class RealResults(Base):
+    """What Instagram reported after posting."""
+
+    __tablename__ = "real_results"
+
+    # Not a foreign key: a locked prediction keeps its results when the video is deleted.
+    analysis_id: Mapped[UUID] = mapped_column(primary_key=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class LockedPrediction(Base):
+    """A prediction made before the results were known. Nothing changes or deletes a row."""
+
+    __tablename__ = "locked_predictions"
+
+    # Not a foreign key: deleting a video must not hide a wrong prediction.
+    analysis_id: Mapped[UUID] = mapped_column(primary_key=True)
+    locked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    title: Mapped[str] = mapped_column(String(200))
+    prediction: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class CalibrationRun(Base):
+    """One calibration on all results known at that moment, with how well it did."""
+
+    __tablename__ = "calibration_runs"
+
+    version: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    calibration: Mapped[dict[str, Any]] = mapped_column(JSON)
+    evaluation: Mapped[dict[str, Any]] = mapped_column(JSON)
+    in_use: Mapped[bool]
+    """False when it did not beat the rules as written."""
+
+
 class StepResult(Base):
     """What one step measured, kept so that running an analysis again skips finished work."""
 

@@ -20,6 +20,7 @@ from vod_api.events import announce
 from vod_api.fixes import start_fixes
 from vod_api.jobs import QueueUnavailable, get_queue, get_redis
 from vod_api.models import Analysis, CutRun, CutStage, FixRun, StepResult
+from vod_api.scoreboard import current_calibration
 from vod_api.settings import get_settings
 from vod_model import Prediction, predict
 
@@ -118,7 +119,7 @@ def run(analysis_id: UUID) -> None:
         ProgressReporter(partial(save, analysis_id)),
     )
     save(analysis_id, stage="prediction", progress=0)
-    prediction = predict(features)
+    prediction = predict(features, current_calibration())
     save(analysis_id, features=features.model_dump(), prediction=prediction.model_dump())
     # Queued before the report opens, so that the page always finds a run to follow.
     try:
@@ -208,7 +209,9 @@ def run_cut(analysis_id: UUID) -> None:
         render_final(files.local_path(row.video_key), info, cut, made, partial(report, "rendering"))
         # The finished file is measured, so the comparison is about what can be downloaded.
         new_info = probe(made)
-        prediction = predict(measure(made, new_info, NoCache(), report))
+        before = Prediction.model_validate(row.prediction)
+        measured = measure(made, new_info, NoCache(), report)
+        prediction = predict(measured, before.calibration)
         with open_session() as session, session.begin():
             # The lock stops a delete from slipping in between and leaving the file behind.
             if session.get(CutRun, analysis_id, with_for_update=True) is None:
@@ -216,7 +219,7 @@ def run_cut(analysis_id: UUID) -> None:
             files.put(row.cut_key, made)
     comparison = compare(
         combined.operations,
-        Prediction.model_validate(row.prediction),
+        before,
         info.duration,
         prediction,
         new_info.duration,

@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -11,10 +12,10 @@ from vod_analysis.progress import Progress
 from vod_analysis.speech import Speech
 from vod_api.db import open_session
 from vod_api.jobs import QueueUnavailable
-from vod_api.models import Analysis, CutRun, FixRun, Job, StepResult
+from vod_api.models import Analysis, CalibrationRun, CutRun, FixRun, Job, StepResult
 from vod_api.settings import Settings
 from vod_api.storage import LocalStorage
-from vod_model import Prediction, predict
+from vod_model import Calibration, Prediction, predict
 from vod_worker import tasks
 
 
@@ -90,6 +91,37 @@ def test_a_job_produces_features_and_a_labelled_curve(
     assert row.prediction is not None
     assert row.prediction["source"] == "Heuristic estimate"
     assert len(row.prediction["points"]) == 7
+
+
+def test_a_calibration_in_use_makes_new_predictions(
+    database: Engine, storage: LocalStorage, still_then_busy: Path, tmp_path: Path
+) -> None:
+    numbers = {"reels": 12, "base": 1.5, "opening": 1.2, "signals": 0.8}
+    evaluation = {"reels": 12, "with_graph": 0, "with_watch": 0, "with_drop": 0, "scores": []}
+    with open_session() as session, session.begin():
+        for version, in_use in ((1, True), (2, False)):
+            session.add(
+                CalibrationRun(
+                    version=version,
+                    created_at=datetime.now(UTC),
+                    calibration={"version": version, **numbers},
+                    evaluation=evaluation,
+                    in_use=in_use,
+                )
+            )
+    # The newest one did not help, so the rules as written are used again.
+    first = add_analysis(storage, still_then_busy, tmp_path)
+    tasks.analyse(str(first))
+    prediction = load(first).prediction
+    assert prediction is not None and prediction["source"] == "Heuristic estimate"
+
+    with open_session() as session, session.begin():
+        session.delete(session.get(CalibrationRun, 2))
+    second = add_analysis(storage, still_then_busy, tmp_path)
+    tasks.analyse(str(second))
+    prediction = load(second).prediction
+    assert prediction is not None and prediction["source"] == "Trained model v1"
+    assert prediction["calibration"]["base"] == 1.5
 
 
 def test_a_video_without_audio_works(
@@ -355,10 +387,10 @@ def test_a_cut_that_is_no_longer_wanted_is_not_stored(
 ) -> None:
     analysis_id = add_cut(storage, still_then_busy, tmp_path)
 
-    def drop_then_predict(features: Features) -> Prediction:
+    def drop_then_predict(features: Features, model: Calibration | None) -> Prediction:
         with open_session() as session, session.begin():
             session.delete(session.get(CutRun, analysis_id))
-        return predict(features)
+        return predict(features, model)
 
     monkeypatch.setattr(tasks, "predict", drop_then_predict)
     tasks.make_cut(str(analysis_id))
