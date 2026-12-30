@@ -354,6 +354,7 @@ def test_a_cut_that_is_no_longer_wanted_is_not_stored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     analysis_id = add_cut(storage, still_then_busy, tmp_path)
+
     def drop_then_predict(features: Features) -> Prediction:
         with open_session() as session, session.begin():
             session.delete(session.get(CutRun, analysis_id))
