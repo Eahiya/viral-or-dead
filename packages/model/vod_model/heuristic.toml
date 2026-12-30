@@ -1,7 +1,7 @@
 # Rules for the heuristic retention estimate.
 #
 # These numbers are hand-set guesses based on common editing advice. They have not been measured or
-# fitted to any real audience. Phase 6 calibrates them against real reels.
+# fitted to any real audience. Once enough real results are entered, calibration.py scales them.
 #
 # How a second is scored:
 #   chance of leaving = base + opening + sum of (weight * strength of each signal)

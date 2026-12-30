@@ -28,9 +28,22 @@ class Drop(BaseModel):
     evidence: list[Evidence]
 
 
+class Calibration(BaseModel):
+    """How real reels changed the rules. Each number multiplies one part of the hazard."""
+
+    version: int
+    reels: int
+    """How many reels with real results it was fitted to."""
+    base: float
+    opening: float
+    signals: float
+
+
 class Prediction(BaseModel):
     source: str
     config_version: str
+    calibration: Calibration | None = None
+    """None for the rules as they were written."""
     points: list[CurvePoint]
     average_watch: float
     average_watch_low: float

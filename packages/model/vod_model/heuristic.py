@@ -11,7 +11,15 @@ from pydantic import BaseModel
 from vod_analysis import Features, SecondFeatures
 from vod_analysis.timeline import second_lengths
 from vod_model.hazard import average_watch_time, retention_curve
-from vod_model.schema import CurvePoint, Drop, Evidence, Prediction, SignalName, Verdict
+from vod_model.schema import (
+    Calibration,
+    CurvePoint,
+    Drop,
+    Evidence,
+    Prediction,
+    SignalName,
+    Verdict,
+)
 
 SOURCE = "Heuristic estimate"
 MAX_DROPS = 3
@@ -107,19 +115,27 @@ class Assessment(BaseModel):
 
     expected: float
     """The chance of leaving that every video has at this point."""
+    added: float
+    """What the weak signals add to that."""
     hazard: float
     evidence: list[Evidence]
     """The signals that raise the hazard above that, strongest first."""
 
 
-def expected_hazard(second: int) -> float:
-    config = load_config()
-    opening = config.opening[second] if second < len(config.opening) else 0.0
-    return min(config.max_hazard, config.base + opening)
+def opening_hazard(second: int) -> float:
+    opening = load_config().opening
+    return opening[second] if second < len(opening) else 0.0
 
 
-def assess(features: Features) -> list[Assessment]:
+def expected_hazard(second: int, calibration: Calibration | None = None) -> float:
     config = load_config()
+    base, opening = (calibration.base, calibration.opening) if calibration else (1.0, 1.0)
+    return min(config.max_hazard, base * config.base + opening * opening_hazard(second))
+
+
+def assess(features: Features, calibration: Calibration | None = None) -> list[Assessment]:
+    config = load_config()
+    signals = calibration.signals if calibration else 1.0
     usual_db = usual_loudness(features.seconds)
     assessments = []
     for row in features.seconds:
@@ -127,34 +143,36 @@ def assess(features: Features) -> list[Assessment]:
         found: list[tuple[float, Evidence]] = []
         for signal, (value, wording) in measure(row, features, usual_db).items():
             rule = config.signals[signal]
-            added = rule.weight * rule.strength(value) * multiplier
+            added = signals * rule.weight * rule.strength(value) * multiplier
             if signal in ("static_shot", "low_motion"):
                 added *= 1 - config.speech_relief * (row.speech_share or 0.0)
             if added > 0:
                 found.append((added, Evidence(signal=signal, measured=wording)))
         found.sort(key=lambda item: item[0], reverse=True)
-        expected = expected_hazard(row.second)
+        expected = expected_hazard(row.second, calibration)
+        total = sum(added for added, _ in found)
         assessments.append(
             Assessment(
                 expected=expected,
-                hazard=min(config.max_hazard, expected + sum(added for added, _ in found)),
+                added=total,
+                hazard=min(config.max_hazard, expected + total),
                 evidence=[e for _, e in found],
             )
         )
     return assessments
 
 
-def flawless_score(duration: float) -> float:
+def flawless_score(duration: float, calibration: Calibration | None = None) -> float:
     """The score of a video this long with no weak moment. Shorter videos always score higher."""
     lengths = second_lengths(duration)
-    curve = retention_curve([expected_hazard(s) for s in range(len(lengths))], lengths)
+    curve = retention_curve([expected_hazard(s, calibration) for s in range(len(lengths))], lengths)
     return average_watch_time(curve, lengths) / sum(lengths)
 
 
-def predict(features: Features) -> Prediction:
+def predict(features: Features, calibration: Calibration | None = None) -> Prediction:
     config = load_config()
     rows = features.seconds
-    assessments = assess(features)
+    assessments = assess(features, calibration)
     expected = [a.expected for a in assessments]
     hazards = [a.hazard for a in assessments]
     evidence = [a.evidence for a in assessments]
@@ -180,7 +198,8 @@ def predict(features: Features) -> Prediction:
     watched = average_watch_time(curve, lengths)
     score = watched / sum(lengths)
     return Prediction(
-        source=SOURCE,
+        source=f"Trained model v{calibration.version}" if calibration else SOURCE,
+        calibration=calibration,
         config_version=config.version,
         points=points,
         average_watch=round(watched, 2),

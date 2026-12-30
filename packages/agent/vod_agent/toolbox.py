@@ -27,7 +27,7 @@ from vod_analysis.edits import (
 from vod_analysis.frames import jpeg_at
 from vod_analysis.speech import Speech
 from vod_analysis.text import ScreenText
-from vod_model import Prediction, assess, flawless_score, predict
+from vod_model import Assessment, Prediction, assess, flawless_score, predict
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,10 @@ class Case:
     cuts: list[float]
     speech: Speech | None
     text: ScreenText
+
+    @property
+    def assessments(self) -> list[Assessment]:
+        return assess(self.features, self.prediction.calibration)
 
 
 class ToolError(Exception):
@@ -83,7 +87,8 @@ def compare(
     new_duration: float,
 ) -> Simulation:
     """Separate what the edit gives from what any video gets by changing its length."""
-    ratio = flawless_score(new_duration) / flawless_score(old_duration)
+    model = before.calibration
+    ratio = flawless_score(new_duration, model) / flawless_score(old_duration, model)
     from_length = before.score * (ratio - 1)
     return Simulation(
         operations=operations,
@@ -170,7 +175,7 @@ class Toolbox:
             chosen = [
                 (row, found)
                 for row, found in zip(
-                    self.case.features.seconds, assess(self.case.features), strict=True
+                    self.case.features.seconds, self.case.assessments, strict=True
                 )
                 if row.second < end and row.second + row.length > start
             ]
@@ -229,7 +234,9 @@ class Toolbox:
             copy = Path(folder) / "edited.mp4"
             try:
                 render_preview(self.case.path, self.case.info, cut, copy)
-                after = predict(measure(copy, probe(copy), NoCache(), lambda *_: None))
+                measured = measure(copy, probe(copy), NoCache(), lambda *_: None)
+                # The model that made the report also judges the edit.
+                after = predict(measured, self.case.prediction.calibration)
             except (subprocess.SubprocessError, InvalidVideo, ValueError) as error:
                 logger.exception("Could not render an edit")
                 raise ToolError("This edit could not be rendered.") from error
@@ -252,7 +259,7 @@ class Toolbox:
 
     def check(self, given: "Submission", source: str) -> Report:
         """Accept only fixes that rest on a measurement and edits that were tested and helped."""
-        assessments = assess(self.case.features)
+        assessments = self.case.assessments
         together: list[AnyOperation] = []
         before: float | None = 0.0
         fixes: list[Fix] = []

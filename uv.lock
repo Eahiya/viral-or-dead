@@ -2625,13 +2625,17 @@ name = "vod-model"
 version = "0.0.0"
 source = { editable = "packages/model" }
 dependencies = [
+    { name = "numpy" },
     { name = "pydantic" },
+    { name = "scipy" },
     { name = "vod-analysis" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "numpy", specifier = ">=2" },
     { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "scipy", specifier = ">=1.17" },
     { name = "vod-analysis", editable = "packages/analysis" },
 ]
 

@@ -2,7 +2,7 @@
 name = "vod-model"
 version = "0.0.0"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.14.4", "vod-analysis"]
+dependencies = ["numpy>=2", "pydantic>=2.14.4", "scipy>=1.17", "vod-analysis"]
 
 [build-system]
 requires = ["hatchling"]

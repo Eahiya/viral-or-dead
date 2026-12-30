@@ -24,7 +24,7 @@ from vod_analysis.edits import (
     clock,
     compile_plan,
 )
-from vod_model import Drop, assess
+from vod_model import Drop
 
 SOURCE = "Rule-based"
 # Leave this much air around words, so that a cut does not clip them.
@@ -118,7 +118,7 @@ def picture_ideas(case: Case, drop: Drop) -> Iterator[Idea]:
         any(e.signal in ("static_shot", "low_motion") for e in a.evidence)
         and (row.speech_share or 0) < TALKING
         and row.text_characters <= GLANCE_CHARACTERS
-        for a, row in zip(assess(case.features), case.features.seconds, strict=True)
+        for a, row in zip(case.assessments, case.features.seconds, strict=True)
     ]
     if not weak[drop.second]:
         return

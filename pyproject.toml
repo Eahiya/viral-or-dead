@@ -19,7 +19,7 @@ dev = ["httpx2>=2", "mypy>=2", "pytest>=9", "ruff>=0.17"]
 
 [tool.pytest.ini_options]
 testpaths = ["apps", "packages"]
-pythonpath = ["packages/agent/tests"]
+pythonpath = ["packages/agent/tests", "packages/model/tests"]
 addopts = "--import-mode=importlib"
 
 [tool.ruff]
@@ -37,7 +37,7 @@ strict = true
 python_version = "3.12"
 
 [[tool.mypy.overrides]]
-module = "faster_whisper.*"
+module = ["faster_whisper.*", "scipy.*"]
 ignore_missing_imports = true
 
 [tool.ruff.lint.isort]
