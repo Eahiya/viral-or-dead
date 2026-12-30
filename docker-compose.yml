@@ -8,7 +8,7 @@ x-python: &python
   init: true
   restart: unless-stopped
   volumes: ["uploads:/data/uploads"]
-  environment:
+  environment: &python-environment
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vod}:${POSTGRES_PASSWORD:-vod}@db:5432/${POSTGRES_DB:-vod}
     REDIS_URL: redis://redis:6379/0
     STORAGE_DIR: /data/uploads
@@ -42,6 +42,11 @@ services:
   worker:
     <<: *python
     command: python -m vod_worker
+    environment:
+      <<: *python-environment
+      # Only the worker talks to Anthropic, so only the worker gets the key.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
     depends_on:
       redis: { condition: service_healthy }
       api: { condition: service_healthy }

@@ -13,7 +13,7 @@ from vod_api.db import open_session
 from vod_api.events import get_changes
 from vod_api.jobs import QueueUnavailable, get_queue
 from vod_api.main import app
-from vod_api.models import Analysis, StepResult
+from vod_api.models import Analysis, FixRun, Job, StepResult
 from vod_api.storage import LocalStorage
 
 
@@ -24,16 +24,16 @@ async def three_checks(analysis_id: UUID) -> AsyncIterator[None]:
 
 class FakeQueue:
     def __init__(self) -> None:
-        self.jobs: list[UUID] = []
+        self.jobs: list[tuple[UUID, Job]] = []
         self.down = False
         self.lost = False
 
-    def enqueue(self, analysis_id: UUID) -> None:
+    def enqueue(self, analysis_id: UUID, job: Job) -> None:
         if self.down:
             raise QueueUnavailable
-        self.jobs.append(analysis_id)
+        self.jobs.append((analysis_id, job))
 
-    def is_lost(self, analysis_id: UUID) -> bool:
+    def is_lost(self, analysis_id: UUID, job: Job) -> bool:
         return self.lost
 
 
@@ -74,7 +74,7 @@ def test_upload_stores_the_video_and_queues_a_job(
     assert body["filename"] == "my reel.mp4"
     assert body["video"]["is_vertical"] is True
     assert body["prediction"] is None
-    assert queue.jobs == [UUID(body["id"])]
+    assert queue.jobs == [(UUID(body["id"]), "analysis")]
     # The name the person chose never becomes a path.
     [stored] = stored_files(storage)
     assert "reel" not in str(stored.relative_to(storage.root))
@@ -231,7 +231,7 @@ def test_only_a_failed_analysis_can_run_again(
     set_row(analysis_id, status="failed", error="Broken")
     body = client.post(f"/analyses/{analysis_id}/retry").json()
     assert (body["status"], body["error"]) == ("queued", None)
-    assert queue.jobs == [UUID(analysis_id)] * 2
+    assert queue.jobs == [(UUID(analysis_id), "analysis")] * 2
 
 
 def test_retry_without_a_queue_stays_failed(
@@ -274,6 +274,97 @@ def test_content_and_its_removal(client: TestClient, still_then_busy: Path) -> N
         assert session.query(StepResult).count() == 0
 
 
+def finished(client: TestClient, video: Path) -> str:
+    analysis_id: str = upload(client, video).json()["id"]
+    set_row(analysis_id, status="done")
+    return analysis_id
+
+
+def set_run(analysis_id: str, **values: object) -> None:
+    with open_session() as session, session.begin():
+        run = session.get(FixRun, UUID(analysis_id))
+        assert run is not None
+        for name, value in values.items():
+            setattr(run, name, value)
+
+
+def test_fixes_wait_for_the_analysis(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    assert client.get(f"/analyses/{analysis_id}/fixes").json() is None
+    assert client.post(f"/analyses/{analysis_id}/fixes").status_code == 409
+    assert (UUID(analysis_id), "fixes") not in queue.jobs
+
+
+def test_fixes_can_be_started_once_at_a_time_and_run_again(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    analysis_id = finished(client, still_then_busy)
+    response = client.post(f"/analyses/{analysis_id}/fixes")
+    assert response.status_code == 202
+    queued: dict[str, object] = {"status": "queued", "error": None, "steps": [], "report": None}
+    assert response.json() == queued
+    assert queue.jobs[-1] == (UUID(analysis_id), "fixes")
+    assert client.post(f"/analyses/{analysis_id}/fixes").status_code == 409
+
+    set_run(analysis_id, status="failed", error="Broken")
+    assert client.post(f"/analyses/{analysis_id}/fixes").json() == queued
+
+
+def test_a_lost_or_unqueued_search_is_reported_as_failed(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    analysis_id = finished(client, still_then_busy)
+    queue.down = True
+    assert client.post(f"/analyses/{analysis_id}/fixes").status_code == 503
+    assert client.get(f"/analyses/{analysis_id}/fixes").json()["status"] == "failed"
+
+    queue.down = False
+    client.post(f"/analyses/{analysis_id}/fixes")
+    queue.lost = True
+    body = client.get(f"/analyses/{analysis_id}/fixes").json()
+    assert body["status"] == "failed" and body["error"]
+
+
+def test_fix_events_show_each_step_until_the_end(client: TestClient, still_then_busy: Path) -> None:
+    analysis_id = finished(client, still_then_busy)
+    client.post(f"/analyses/{analysis_id}/fixes")
+    step: dict[str, object] = {
+        "tool": "get_transcript",
+        "action": "Read",
+        "input": {},
+        "finding": None,
+        "ok": True,
+    }
+
+    async def work(_: UUID) -> AsyncIterator[None]:
+        yield
+        set_run(analysis_id, status="running", steps=[step])
+        yield
+        set_run(analysis_id, status="failed", error="Broken")
+        yield
+        raise AssertionError("The stream should have ended")
+
+    app.dependency_overrides[get_changes] = lambda: work
+    response = client.get(f"/analyses/{analysis_id}/fixes/events")
+    lines = [line for line in response.text.splitlines() if line.startswith("data: ")]
+    seen = [json.loads(line.removeprefix("data: ")) for line in lines]
+    assert [(s["status"], len(s["steps"])) for s in seen] == [
+        ("queued", 0),
+        ("running", 1),
+        ("failed", 1),
+    ]
+
+
+def test_deleting_removes_the_fixes(client: TestClient, still_then_busy: Path) -> None:
+    analysis_id = finished(client, still_then_busy)
+    client.post(f"/analyses/{analysis_id}/fixes")
+    client.delete(f"/analyses/{analysis_id}")
+    with open_session() as session:
+        assert session.query(FixRun).count() == 0
+
+
 def test_unknown_analysis_is_404(client: TestClient) -> None:
     for response in (
         client.get(f"/analyses/{uuid4()}/events"),
@@ -281,6 +372,9 @@ def test_unknown_analysis_is_404(client: TestClient) -> None:
         client.post(f"/analyses/{uuid4()}/retry"),
         client.get(f"/analyses/{uuid4()}"),
         client.get(f"/analyses/{uuid4()}/video"),
+        client.get(f"/analyses/{uuid4()}/fixes"),
+        client.get(f"/analyses/{uuid4()}/fixes/events"),
+        client.post(f"/analyses/{uuid4()}/fixes"),
         client.delete(f"/analyses/{uuid4()}"),
     ):
         assert response.status_code == 404

@@ -10,16 +10,15 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, update
 
 from vod_analysis import Features, InvalidVideo, VideoInfo, probe
-from vod_analysis.speech import Speech
-from vod_analysis.text import ScreenText
 from vod_api import storage
+from vod_api.content import Content, load_content
 from vod_api.db import open_session
 from vod_api.events import ChangeSource, get_changes
 from vod_api.jobs import JobQueue, QueueUnavailable, get_queue
-from vod_api.models import ACTIVE, Analysis, Stage, Status, StepResult
+from vod_api.models import ACTIVE, Analysis, FixRun, Stage, Status, StepResult
 from vod_model import Prediction
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
@@ -56,14 +55,6 @@ class ProgressOut(BaseModel):
     error: str | None
 
 
-class ContentOut(BaseModel):
-    """The cuts, words and on-screen text. Untrusted text: show it, never act on it."""
-
-    cuts: list[float]
-    speech: Speech | None
-    text: ScreenText | None
-
-
 def find(analysis_id: UUID) -> Analysis:
     with open_session() as session:
         row = session.get(Analysis, analysis_id)
@@ -98,7 +89,7 @@ def create(upload: Path, filename: str, queue: JobQueue) -> AnalysisOut:
         files.put(row.video_key, upload)
         with open_session() as session, session.begin():
             session.add(row)
-        queue.enqueue(row.id)
+        queue.enqueue(row.id, "analysis")
     except Exception as error:
         remove(row)
         if isinstance(error, QueueUnavailable):
@@ -114,6 +105,7 @@ def remove(row: Analysis) -> None:
     # Files first: if this fails, the row is still there and deleting can be tried again.
     storage.get_storage().delete_folder(row.folder)
     with open_session() as session, session.begin():
+        session.execute(delete(FixRun).where(FixRun.analysis_id == row.id))
         session.execute(delete(StepResult).where(StepResult.analysis_id == row.id))
         session.execute(delete(Analysis).where(Analysis.id == row.id))
 
@@ -137,7 +129,7 @@ async def upload_video(
 def current(analysis_id: UUID, queue: JobQueue) -> Analysis:
     """The stored row, after noticing a job that has crashed."""
     row = find(analysis_id)
-    if row.status in ACTIVE and queue.is_lost(analysis_id):
+    if row.status in ACTIVE and queue.is_lost(analysis_id, "analysis"):
         with open_session() as session, session.begin():
             # Only if still active: the worker may have finished since the row was read.
             session.execute(
@@ -186,7 +178,7 @@ def retry_analysis(analysis_id: UUID, queue: QueueDep) -> AnalysisOut:
     if restarted is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a failed analysis can run again.")
     try:
-        queue.enqueue(analysis_id)
+        queue.enqueue(analysis_id, "analysis")
     except QueueUnavailable as error:
         with open_session() as session, session.begin():
             session.execute(
@@ -201,15 +193,8 @@ def retry_analysis(analysis_id: UUID, queue: QueueDep) -> AnalysisOut:
 
 
 @router.get("/{analysis_id}/content")
-def read_content(row: Annotated[Analysis, Depends(find)]) -> ContentOut:
-    with open_session() as session:
-        stored = session.scalars(select(StepResult).where(StepResult.analysis_id == row.id)).all()
-    results = {s.step: s.data["result"] for s in stored}
-    return ContentOut(
-        cuts=results.get("visuals", {}).get("cuts", []),
-        speech=results.get("speech"),
-        text=results.get("text"),
-    )
+def read_content(row: Annotated[Analysis, Depends(find)]) -> Content:
+    return load_content(row.id)
 
 
 @router.get("/{analysis_id}/video")

@@ -2,7 +2,7 @@
 name = "vod-worker"
 version = "0.0.0"
 requires-python = ">=3.12"
-dependencies = ["redis>=7", "rq>=3", "vod-api", "vod-analysis", "vod-model"]
+dependencies = ["redis>=7", "rq>=3", "vod-agent", "vod-api", "vod-analysis", "vod-model"]
 
 [build-system]
 requires = ["hatchling"]
@@ -12,6 +12,7 @@ build-backend = "hatchling.build"
 packages = ["vod_worker"]
 
 [tool.uv.sources]
+vod-agent = { workspace = true }
 vod-analysis = { workspace = true }
 vod-api = { workspace = true }
 vod-model = { workspace = true }

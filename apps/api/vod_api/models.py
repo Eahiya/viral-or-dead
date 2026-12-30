@@ -10,6 +10,7 @@ from vod_analysis import StepName
 
 Status = Literal["queued", "running", "done", "failed"]
 Stage = StepName | Literal["prediction"]
+Job = Literal["analysis", "fixes"]
 ACTIVE: tuple[Status, ...] = ("queued", "running")
 
 
@@ -56,3 +57,20 @@ class StepResult(Base):
     step: Mapped[str] = mapped_column(String(20), primary_key=True)
     version: Mapped[str] = mapped_column(String(100))
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class FixRun(Base):
+    """The search for fixes for one video. Running it again replaces it."""
+
+    __tablename__ = "fix_runs"
+
+    analysis_id: Mapped[UUID] = mapped_column(
+        ForeignKey("analyses.id", ondelete="CASCADE"), primary_key=True
+    )
+    status: Mapped[Status] = mapped_column(String(20))
+    error: Mapped[str | None] = mapped_column(String(500))
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    """The trace: every tool call so far, with what it found."""
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    usage: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    """Tokens spent on the AI agent."""

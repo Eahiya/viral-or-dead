@@ -9,14 +9,20 @@ from redis import Redis
 from redis.exceptions import RedisError
 from rq import Queue
 from rq.exceptions import NoSuchJobError
-from rq.job import Job
+from rq.job import Job as RedisJob
 
+from vod_api.models import Job
 from vod_api.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
-QUEUE_NAME = "analysis"
-JOB_TIMEOUT_SECONDS = 600
+# Most urgent first: a new upload is analysed before older reports get their fixes.
+QUEUES: tuple[Job, ...] = ("analysis", "fixes")
+TASKS: dict[Job, str] = {
+    "analysis": "vod_worker.tasks.analyse",
+    "fixes": "vod_worker.tasks.look_for_fixes",
+}
+TIMEOUT_SECONDS: dict[Job, int] = {"analysis": 600, "fixes": 1200}
 # An idle RQ worker refreshes its heartbeat a little more often than this.
 WORKER_TTL_SECONDS = 30
 
@@ -26,9 +32,9 @@ class QueueUnavailable(Exception):
 
 
 class JobQueue(Protocol):
-    def enqueue(self, analysis_id: UUID) -> None: ...
+    def enqueue(self, analysis_id: UUID, job: Job) -> None: ...
 
-    def is_lost(self, analysis_id: UUID) -> bool:
+    def is_lost(self, analysis_id: UUID, job: Job) -> bool:
         """The job crashed or vanished, so it will never report back by itself."""
 
 
@@ -37,22 +43,26 @@ def get_redis() -> Redis:
     return Redis.from_url(get_settings().redis_url, socket_connect_timeout=2)
 
 
+def job_id(analysis_id: UUID, job: Job) -> str:
+    return f"{job}-{analysis_id}"
+
+
 class RedisQueue:
-    def enqueue(self, analysis_id: UUID) -> None:
+    def enqueue(self, analysis_id: UUID, job: Job) -> None:
         try:
-            Queue(QUEUE_NAME, connection=get_redis()).enqueue(
-                "vod_worker.tasks.analyse",
+            Queue(job, connection=get_redis()).enqueue(
+                TASKS[job],
                 str(analysis_id),
-                job_id=str(analysis_id),
-                job_timeout=JOB_TIMEOUT_SECONDS,
+                job_id=job_id(analysis_id, job),
+                job_timeout=TIMEOUT_SECONDS[job],
             )
         except RedisError as error:
             logger.exception("Could not enqueue a job")
             raise QueueUnavailable from error
 
-    def is_lost(self, analysis_id: UUID) -> bool:
+    def is_lost(self, analysis_id: UUID, job: Job) -> bool:
         try:
-            return Job.fetch(str(analysis_id), connection=get_redis()).is_failed
+            return RedisJob.fetch(job_id(analysis_id, job), connection=get_redis()).is_failed
         except NoSuchJobError:
             return True
         except RedisError:

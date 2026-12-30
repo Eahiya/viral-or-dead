@@ -2,7 +2,7 @@
 name = "vod-api"
 version = "0.0.0"
 requires-python = ">=3.12"
-dependencies = ["alembic>=1.20", "fastapi>=0.130", "psycopg[binary]>=3.3", "pydantic-settings>=2.12", "redis>=7", "rq>=3", "sqlalchemy>=2.0", "uvicorn>=0.40", "vod-analysis", "vod-model"]
+dependencies = ["alembic>=1.20", "fastapi>=0.130", "psycopg[binary]>=3.3", "pydantic-settings>=2.12", "redis>=7", "rq>=3", "sqlalchemy>=2.0", "uvicorn>=0.40", "vod-agent", "vod-analysis", "vod-model"]
 
 [build-system]
 requires = ["hatchling"]
@@ -12,5 +12,6 @@ build-backend = "hatchling.build"
 packages = ["vod_api"]
 
 [tool.uv.sources]
+vod-agent = { workspace = true }
 vod-analysis = { workspace = true }
 vod-model = { workspace = true }

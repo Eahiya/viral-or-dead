@@ -2,19 +2,44 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import Engine
 
+from vod_agent import Usage
 from vod_analysis import STEPS, StepName, VideoInfo, probe
 from vod_analysis.progress import Progress
 from vod_analysis.speech import Speech
 from vod_api.db import open_session
-from vod_api.models import Analysis, StepResult
+from vod_api.jobs import QueueUnavailable
+from vod_api.models import Analysis, FixRun, Job, StepResult
+from vod_api.settings import Settings
 from vod_api.storage import LocalStorage
 from vod_worker import tasks
 
 
+class FakeQueue:
+    def __init__(self) -> None:
+        self.jobs: list[tuple[UUID, Job]] = []
+        self.down = False
+
+    def enqueue(self, analysis_id: UUID, job: Job) -> None:
+        if self.down:
+            raise QueueUnavailable
+        # The report must not open before there is a run to follow.
+        assert load(analysis_id).status == "running"
+        self.jobs.append((analysis_id, job))
+
+    def is_lost(self, analysis_id: UUID, job: Job) -> bool:
+        return False
+
+
+@pytest.fixture
+def queue() -> FakeQueue:
+    return FakeQueue()
+
+
 @pytest.fixture(autouse=True)
-def no_outside_services(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_outside_services(monkeypatch: pytest.MonkeyPatch, queue: FakeQueue) -> None:
     """The speech model has its own tests. Here it always hears nothing."""
 
     def silent(_: Path, info: VideoInfo, __: Progress) -> Speech | None:
@@ -23,6 +48,9 @@ def no_outside_services(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(STEPS["speech"], "run", silent)
     monkeypatch.setattr(tasks, "announce", lambda *_: None)
     monkeypatch.setattr(tasks, "get_redis", lambda: None)
+    monkeypatch.setattr(tasks, "get_queue", lambda: queue)
+    # A key on this computer must never be used by a test.
+    monkeypatch.setattr(tasks, "get_settings", lambda: Settings(anthropic_api_key=SecretStr("")))
 
 
 def add_analysis(storage: LocalStorage, video: Path, tmp_path: Path) -> UUID:
@@ -159,3 +187,93 @@ def test_deleting_during_a_job_stops_it_and_leaves_nothing(
     with open_session() as session:
         assert session.get(Analysis, analysis_id) is None
         assert session.query(StepResult).count() == 0
+
+
+def load_run(analysis_id: UUID) -> FixRun:
+    with open_session() as session:
+        run = session.get(FixRun, analysis_id)
+        assert run is not None
+        return run
+
+
+def test_an_analysis_is_followed_by_tested_fixes(
+    database: Engine,
+    storage: LocalStorage,
+    queue: FakeQueue,
+    still_then_busy: Path,
+    tmp_path: Path,
+) -> None:
+    analysis_id = add_analysis(storage, still_then_busy, tmp_path)
+    tasks.analyse(str(analysis_id))
+    assert queue.jobs == [(analysis_id, "fixes")]
+    assert load_run(analysis_id).status == "queued"
+
+    tasks.look_for_fixes(str(analysis_id))
+    run = load_run(analysis_id)
+    assert (run.status, run.error, run.usage) == ("done", None, None)
+    assert run.report is not None and run.report["source"] == "Rule-based"
+    assert run.report["combined"]["gain"] > 0
+    assert run.steps[-1]["tool"] == "submit_report"
+    # The edited copies are gone, and the original is untouched.
+    row = load(analysis_id)
+    assert row.status == "done"
+    assert [p.name for p in storage.root.rglob("*") if p.is_file()] == [Path(row.video_key).name]
+
+
+def test_without_a_queue_the_report_still_opens(
+    database: Engine, storage: LocalStorage, queue: FakeQueue, no_audio: Path, tmp_path: Path
+) -> None:
+    queue.down = True
+    analysis_id = add_analysis(storage, no_audio, tmp_path)
+    tasks.analyse(str(analysis_id))
+    assert load(analysis_id).status == "done"
+    run = load_run(analysis_id)
+    assert run.status == "failed" and run.error
+
+
+def test_a_crash_while_looking_for_fixes_leaves_the_report_alone(
+    database: Engine,
+    storage: LocalStorage,
+    no_audio: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analysis_id = add_analysis(storage, no_audio, tmp_path)
+    tasks.analyse(str(analysis_id))
+
+    def broken(*args: object) -> None:
+        usage = args[-1]
+        assert isinstance(usage, Usage)
+        usage.requests, usage.input_tokens = 1, 500
+        raise RuntimeError("/secret/path broke")
+
+    monkeypatch.setattr(tasks, "find_fixes", broken)
+    tasks.look_for_fixes(str(analysis_id))
+    run = load_run(analysis_id)
+    assert run.status == "failed"
+    assert run.error is not None and "secret" not in run.error
+    # What was spent is known even when the run fails.
+    assert run.usage == {"requests": 1, "input_tokens": 500, "output_tokens": 0}
+    assert load(analysis_id).status == "done"
+
+
+def test_deleting_while_looking_for_fixes_leaves_nothing(
+    database: Engine,
+    storage: LocalStorage,
+    no_audio: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analysis_id = add_analysis(storage, no_audio, tmp_path)
+    tasks.analyse(str(analysis_id))
+
+    def delete_everything(*_: object) -> None:
+        with open_session() as session, session.begin():
+            session.delete(session.get(FixRun, analysis_id))
+            session.delete(session.get(Analysis, analysis_id))
+        raise RuntimeError("The file is gone")
+
+    monkeypatch.setattr(tasks, "find_fixes", delete_everything)
+    tasks.look_for_fixes(str(analysis_id))
+    with open_session() as session:
+        assert session.query(FixRun).count() == 0

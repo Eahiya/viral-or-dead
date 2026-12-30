@@ -3,19 +3,25 @@ import time
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import CursorResult, update
+from sqlalchemy import CursorResult, Update, update
 
+from vod_agent import AgentConfig, Case, Step, Usage, find_fixes
 from vod_analysis import Features, StepName, VideoInfo, measure
+from vod_analysis.text import ScreenText
 from vod_api import storage
+from vod_api.content import load_content
 from vod_api.db import open_session
 from vod_api.events import announce
-from vod_api.jobs import get_redis
-from vod_api.models import Analysis, Stage, StepResult
-from vod_model import predict
+from vod_api.fixes import start_fixes
+from vod_api.jobs import QueueUnavailable, get_queue, get_redis
+from vod_api.models import Analysis, FixRun, Stage, StepResult
+from vod_api.settings import get_settings
+from vod_model import Prediction, predict
 
 logger = logging.getLogger(__name__)
 
 FAILED = "The video could not be analysed. Run it again, or export the video afresh."
+FIXES_FAILED = "Looking for fixes failed. The report above is not affected."
 # Often enough to look live, rarely enough not to slow the analysis down.
 PROGRESS_SECONDS = 0.3
 
@@ -25,10 +31,16 @@ class Deleted(Exception):
 
 
 def save(analysis_id: UUID, **values: Any) -> None:
+    write(update(Analysis).where(Analysis.id == analysis_id).values(**values), analysis_id)
+
+
+def save_run(analysis_id: UUID, **values: Any) -> None:
+    write(update(FixRun).where(FixRun.analysis_id == analysis_id).values(**values), analysis_id)
+
+
+def write(change: Update, analysis_id: UUID) -> None:
     with open_session() as session, session.begin():
-        result = session.execute(
-            update(Analysis).where(Analysis.id == analysis_id).values(**values)
-        )
+        result = session.execute(change)
         assert isinstance(result, CursorResult)  # noqa: S101  narrows the type for rowcount
         if result.rowcount == 0:
             raise Deleted
@@ -97,11 +109,57 @@ def run(analysis_id: UUID) -> None:
     )
     save(analysis_id, stage="prediction", progress=0)
     prediction = predict(features)
-    save(
-        analysis_id,
-        status="done",
-        stage=None,
-        progress=0,
-        features=features.model_dump(),
-        prediction=prediction.model_dump(),
+    save(analysis_id, features=features.model_dump(), prediction=prediction.model_dump())
+    # Queued before the report opens, so that the page always finds a run to follow.
+    try:
+        start_fixes(analysis_id, get_queue())
+    except QueueUnavailable:
+        logger.warning("Could not queue the search for fixes; the report offers to start it")
+    save(analysis_id, status="done", stage=None, progress=0)
+
+
+def look_for_fixes(analysis_id: str) -> None:
+    video_id = UUID(analysis_id)
+    try:
+        run_fixes(video_id)
+    except Deleted:
+        logger.info("Analysis %s was deleted while looking for fixes", video_id)
+    except Exception:
+        logger.exception("Looking for fixes for %s failed", video_id)
+        try:
+            save_run(video_id, status="failed", error=FIXES_FAILED)
+        except Deleted:
+            logger.info("Analysis %s was deleted while looking for fixes", video_id)
+
+
+def run_fixes(analysis_id: UUID) -> None:
+    with open_session() as session:
+        row = session.get(Analysis, analysis_id)
+    if row is None:
+        raise Deleted
+    content = load_content(analysis_id)
+    case = Case(
+        path=storage.get_storage().local_path(row.video_key),
+        info=VideoInfo.model_validate(row.video),
+        features=Features.model_validate(row.features),
+        prediction=Prediction.model_validate(row.prediction),
+        cuts=content.cuts,
+        speech=content.speech,
+        text=content.text or ScreenText(samples=[]),
     )
+
+    def show(steps: list[Step]) -> None:
+        save_run(analysis_id, status="running", steps=[s.model_dump(mode="json") for s in steps])
+
+    settings = get_settings()
+    key = settings.anthropic_api_key.get_secret_value()
+    usage = Usage()
+    try:
+        report = find_fixes(
+            case, AgentConfig(key, settings.anthropic_model) if key else None, show, usage
+        )
+    finally:
+        if usage.requests:
+            logger.info("Fixes for %s used %s", analysis_id, usage)
+            save_run(analysis_id, usage=usage.model_dump())
+    save_run(analysis_id, status="done", report=report.model_dump(mode="json"))
