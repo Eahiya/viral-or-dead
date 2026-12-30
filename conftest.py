@@ -59,6 +59,12 @@ def short_audio(videos: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
+def slow_and_large(videos: Path) -> Path:
+    """25 frames per second and larger than Instagram shows."""
+    return render(videos / "large.mp4", "-f", "lavfi", "-i", "testsrc2=s=1440x2560:r=25:d=4")
+
+
+@pytest.fixture(scope="session")
 def rotated(videos: Path, no_audio: Path) -> Path:
     """Landscape pixels with a rotation flag, the way phones store vertical video."""
     path = videos / "rotated.mp4"

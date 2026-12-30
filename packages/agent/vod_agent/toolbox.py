@@ -75,6 +75,26 @@ def points(change: float) -> str:
     return f"{change * 100:+.1f} points"
 
 
+def compare(
+    operations: list[AnyOperation],
+    before: Prediction,
+    old_duration: float,
+    after: Prediction,
+    new_duration: float,
+) -> Simulation:
+    """Separate what the edit gives from what any video gets by changing its length."""
+    ratio = flawless_score(new_duration) / flawless_score(old_duration)
+    from_length = before.score * (ratio - 1)
+    return Simulation(
+        operations=operations,
+        duration=round(new_duration, 2),
+        score=after.score,
+        average_watch=after.average_watch,
+        from_length=round(from_length, 4),
+        gain=round(after.score - before.score - from_length, 4),
+    )
+
+
 def newest_start(operations: Sequence[AnyOperation]) -> float:
     """Edits are tested on top of each other, so the last one is what a test is about."""
     if not operations or isinstance(operations[-1], HookText):
@@ -213,16 +233,8 @@ class Toolbox:
             except (subprocess.SubprocessError, InvalidVideo, ValueError) as error:
                 logger.exception("Could not render an edit")
                 raise ToolError("This edit could not be rendered.") from error
-        before = self.case.prediction.score
-        was, now = flawless_score(self.case.info.duration), flawless_score(cut.duration)
-        from_length = before * (now / was - 1)
-        return Simulation(
-            operations=operations,
-            duration=round(cut.duration, 2),
-            score=after.score,
-            average_watch=after.average_watch,
-            from_length=round(from_length, 4),
-            gain=round(after.score - before - from_length, 4),
+        return compare(
+            operations, self.case.prediction, self.case.info.duration, after, cut.duration
         )
 
     def submit_report(self, given: "Submission", source: str) -> Report:

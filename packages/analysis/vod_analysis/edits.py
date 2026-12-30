@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from threading import Timer
 from typing import Annotated, Literal, NamedTuple
 
 from PIL import Image, ImageDraw, ImageFont
@@ -14,12 +15,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from vod_analysis.ffmpeg import input_args
 from vod_analysis.frames import frame_size
-from vod_analysis.probe import MIN_SECONDS, VideoInfo
+from vod_analysis.probe import MIN_SECONDS, VideoInfo, frame_rate
+from vod_analysis.progress import Progress
 
 # Shorter pieces than this look like a glitch, not an edit.
 MIN_PIECE_SECONDS = 0.2
-RENDER_TIMEOUT_SECONDS = 180
+RENDER_TIMEOUT_SECONDS = 600
 FPS = 30
+# The largest size Instagram shows.
+FINAL_LONG_SIDE = 1920
 
 
 class InvalidPlan(ValueError):
@@ -234,45 +238,94 @@ def draw_hook(text: str, width: int, height: int) -> Image.Image:
 
 def render_preview(source: Path, info: VideoInfo, cut: Cut, target: Path) -> None:
     """A small, quick copy with the edit applied, good enough to measure."""
-    width, height = frame_size(info)
-    count = len(cut.pieces)
-    chains = [
-        f"[0:v:0]fps={FPS},scale={width}:{height},setsar=1,format=yuv420p,split={count}"
-        + "".join(f"[v{i}]" for i in range(count))
-    ]
-    if info.has_audio:
-        # Padding covers a sound track that is shorter than the picture.
-        chains.append(
-            f"[0:a:0]aresample=async=1:first_pts=0,apad,asplit={count}"
-            + "".join(f"[a{i}]" for i in range(count))
-        )
+    render(source, info, cut, target, frame_size(info), FPS)
+
+
+def render_final(
+    source: Path, info: VideoInfo, cut: Cut, target: Path, progress: Progress = lambda _: None
+) -> None:
+    """The copy to keep: the original size up to 1080 by 1920, at the original frame rate."""
+    scale = min(1.0, FINAL_LONG_SIDE / max(info.width, info.height))
+    size = (round(info.width * scale / 2) * 2, round(info.height * scale / 2) * 2)
+    render(source, info, cut, target, size, frame_rate(source), progress)
+
+
+def render(
+    source: Path,
+    info: VideoInfo,
+    cut: Cut,
+    target: Path,
+    size: tuple[int, int],
+    fps: float,
+    progress: Progress = lambda _: None,
+) -> None:
+    width, height = size
+    inputs: list[str] = []
+    chains = []
     joined = ""
-    for i, (start, end, speed) in enumerate(cut.pieces):
-        part = f"start={start:.3f}:end={end:.3f}"
-        chains.append(f"[v{i}]trim={part},setpts=(PTS-STARTPTS)/{speed:g},fps={FPS}[pv{i}]")
-        joined += f"[pv{i}]"
+    # Every piece opens the file by itself. With one shared input, a piece that moves forward would
+    # make FFmpeg keep all the earlier frames in memory.
+    for i, piece in enumerate(cut.pieces):
+        inputs += ["-ss", f"{piece.start:.3f}", *input_args(source)]
+        end = f"end={piece.end - piece.start:.3f}"
+        chains.append(
+            f"[{i}:v:0]trim={end},setpts=PTS/{piece.speed:g},fps={fps:g}:start_time=0,"
+            f"scale={width}:{height},setsar=1,format=yuv420p[v{i}]"
+        )
+        joined += f"[v{i}]"
         if info.has_audio:
-            chains.append(f"[a{i}]atrim={part},asetpts=PTS-STARTPTS,atempo={speed:g}[pa{i}]")
-            joined += f"[pa{i}]"
+            # Padding covers a sound track that is shorter than the picture.
+            chains.append(
+                f"[{i}:a:0]aresample=async=1:first_pts=0,apad,atrim={end},"
+                f"atempo={piece.speed:g}[a{i}]"
+            )
+            joined += f"[a{i}]"
     sound = int(info.has_audio)
+    count = len(cut.pieces)
     chains.append(f"{joined}concat=n={count}:v=1:a={sound}[video]{'[sound]' * sound}")
 
-    with tempfile.TemporaryDirectory(prefix="vod-hook-") as folder:
-        inputs = input_args(source)
+    with tempfile.TemporaryDirectory(prefix="vod-render-") as folder:
         shown = "[video]"
         if cut.hook:
             picture = Path(folder) / "hook.png"
             draw_hook(cut.hook.text, width, height).save(picture)
             inputs += ["-i", str(picture)]
-            chains.append(f"[video][1:v]overlay=enable='lt(t,{cut.hook.seconds:g})'[shown]")
+            chains.append(f"[video][{count}:v]overlay=enable='lt(t,{cut.hook.seconds:g})'[shown]")
             shown = "[shown]"
         command = [
-            *("ffmpeg", "-v", "error", "-nostdin", "-y", *inputs),
+            *("ffmpeg", "-v", "error", "-nostdin", "-y", "-progress", "pipe:1", *inputs),
             *("-filter_complex", ";".join(chains), "-map", shown),
             *(("-map", "[sound]", "-c:a", "aac", "-b:a", "160k") if sound else ()),
             *("-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-t", f"{cut.duration:.3f}"),
-            *("-f", "mp4", str(target)),
+            # Browsers can start playing before the whole file has arrived.
+            *("-movflags", "+faststart", "-f", "mp4", str(target)),
         ]
-        subprocess.run(  # noqa: S603  argument list, no shell
-            command, capture_output=True, check=True, timeout=RENDER_TIMEOUT_SECONDS
+        run_with_progress(command, cut.duration, Path(folder) / "errors.txt", progress)
+
+
+def run_with_progress(command: list[str], seconds: float, errors: Path, progress: Progress) -> None:
+    with (
+        errors.open("w") as log,
+        subprocess.Popen(  # noqa: S603  argument list, no shell
+            command, stdout=subprocess.PIPE, stderr=log, text=True
+        ) as process,
+    ):
+        assert process.stdout is not None  # noqa: S101  always set with stdout=PIPE
+        # A timer, because reading the output below would wait for ever if FFmpeg hangs.
+        timer = Timer(RENDER_TIMEOUT_SECONDS, process.kill)
+        timer.start()
+        try:
+            for line in process.stdout:
+                name, _, value = line.strip().partition("=")
+                if name == "out_time_us" and value.isdigit():
+                    progress(min(1.0, int(value) / 1e6 / seconds))
+            process.wait()
+        except BaseException:  # The caller stopped early, for example because of a delete.
+            process.kill()
+            raise
+        finally:
+            timer.cancel()
+    if process.returncode != 0:
+        raise subprocess.CalledProcessError(
+            process.returncode, "ffmpeg", stderr=errors.read_text()[-2000:]
         )

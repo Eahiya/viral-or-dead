@@ -72,3 +72,20 @@ def probe(path: Path) -> VideoInfo:
         height=height,
         has_audio=any(s.get("codec_type") == "audio" for s in streams),
     )
+
+
+def frame_rate(path: Path) -> float:
+    """Frames per second, at most 60. Phones vary the rate, so this is the average."""
+    result = subprocess.run(  # noqa: S603  argument list, no shell
+        [
+            *("ffprobe", "-v", "error", "-of", "csv=p=0", "-select_streams", "v:0"),
+            *("-show_entries", "stream=avg_frame_rate", *input_args(path)),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
+        text=True,
+    )
+    top, _, bottom = result.stdout.strip().strip(",").partition("/")
+    rate = float(top) / float(bottom or 1) if float(bottom or 1) else 0
+    return min(60.0, round(rate, 3)) if rate >= 1 else 30.0

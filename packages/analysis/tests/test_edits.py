@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,10 +16,12 @@ from vod_analysis.edits import (
     Trim,
     compile_plan,
     describe,
+    render_final,
     render_preview,
 )
 from vod_analysis.faces import extract_faces
 from vod_analysis.frames import jpeg_at
+from vod_analysis.probe import frame_rate
 from vod_analysis.text import extract_text
 from vod_analysis.visuals import extract_visuals
 
@@ -125,3 +128,28 @@ def test_a_single_frame_can_be_read_as_a_jpeg(still_then_busy: Path) -> None:
     info = probe(still_then_busy)
     for time in (0, info.duration / 2, info.duration):
         assert jpeg_at(still_then_busy, info, time).startswith(b"\xff\xd8")
+
+
+def test_the_final_cut_keeps_size_and_frame_rate_and_reports_progress(
+    slow_and_large: Path, tmp_path: Path
+) -> None:
+    info = probe(slow_and_large)
+    target = tmp_path / "final.mp4"
+    shares: list[float] = []
+    cut = compile_plan([Move(start=3, end=4, to=0), Speed(start=1, end=2, factor=2)], info.duration)
+    render_final(slow_and_large, info, cut, target, shares.append)
+    made = probe(target)
+    # 1440 by 2560 comes down to what Instagram shows.
+    assert (made.width, made.height) == (1080, 1920)
+    assert frame_rate(target) == 25
+    assert made.duration == pytest.approx(3.5, abs=0.1)
+    assert shares and shares == sorted(shares) and shares[-1] == pytest.approx(1, abs=0.1)
+
+
+def test_a_failed_render_is_an_error_and_not_a_file_without_an_end(
+    no_audio: Path, tmp_path: Path
+) -> None:
+    info = probe(no_audio)
+    cut = compile_plan([Remove(start=0, end=1)], info.duration)
+    with pytest.raises(subprocess.CalledProcessError):
+        render_final(no_audio, info, cut, tmp_path / "missing" / "final.mp4")

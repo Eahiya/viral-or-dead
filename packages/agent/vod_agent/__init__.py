@@ -7,9 +7,20 @@ import anthropic
 from vod_agent.loop import AgentConfig, AgentStopped, make_client, run_agent
 from vod_agent.rules import run_rules
 from vod_agent.schema import Fix, Report, Simulation, Step, Usage
-from vod_agent.toolbox import Case, Toolbox
+from vod_agent.toolbox import Case, NoCache, Toolbox, compare
 
-__all__ = ["AgentConfig", "Case", "Fix", "Report", "Simulation", "Step", "Usage", "find_fixes"]
+__all__ = [
+    "AgentConfig",
+    "Case",
+    "Fix",
+    "NoCache",
+    "Report",
+    "Simulation",
+    "Step",
+    "Usage",
+    "compare",
+    "find_fixes",
+]
 
 NO_MODEL = "There is an API key but no model. Set ANTHROPIC_MODEL in .env."
 
