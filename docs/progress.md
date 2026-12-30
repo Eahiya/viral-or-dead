@@ -6,7 +6,7 @@
 - [x] **Phase 3, Hero UI:** scan and autopsy screens
 - [x] **Phase 4, Agent:** tools, loop, limits, trace, report, no-key fallback
 - [x] **Phase 5, Fix it:** rendering, simulation, comparison, download
-- [ ] **Phase 6, Truth:** insights, calibration, evaluation, locked predictions, scoreboard
+- [x] **Phase 6, Truth:** insights, calibration, evaluation, locked predictions, scoreboard
 - [ ] **Phase 7, Ship:** landing page, login, rate limits, deployment
 
 ## Known gaps
@@ -35,5 +35,12 @@
   untested and may come out with different colours.
 - Making the new cut of an 84 s full-size test video took about 70 s, because it is also measured again.
 - Edits are all or nothing: a creator cannot yet leave out one of the fixes or change a time.
-- There is no list of past analyses until Phase 6. A report is reachable only by its address.
+- No real result has ever been entered. Calibration was tested with simulated results only, so nothing is
+  known yet about how good the predictions are.
+- "Locked before posting" rests on trust: the app knows when a prediction was locked and when results were
+  entered, not when the reel was posted. Someone with access to the database could also change a row.
+- Deleting a video keeps its locked prediction, file name and results on the scoreboard, on purpose.
+- Uploading the same reel twice and entering results for both lets the evaluation learn from a copy of the
+  reel it is judged on, which makes it look better than it is. The app does not detect this.
+- Finished reports keep the prediction they were made with. To use a new calibration, upload again.
 - There are no automated browser tests. The flow was checked by script and by eye.

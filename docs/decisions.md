@@ -40,3 +40,12 @@
 | The compared curves are plain lines, without heartbeats | Beats on two crossing curves could not be told apart. The new cut is solid green and the original dashed. |
 | Each piece of an edit opens the video by itself | Moving a late piece to the front would otherwise keep minutes of full-size frames in memory. |
 | Searching for fixes again drops the new cut | It was made from edits that may no longer be recommended. |
+| Calibration changes three multipliers, pulled towards 1 | Twenty reels cannot support more. One extreme reel must not rewrite the rules. |
+| A calibration is used only if it beats the rules as written on reels it has not seen | Fitting always looks better on the reels it was fitted to. |
+| At least 10 reels before any accuracy figure is shown | Fewer say more about the reels than about the rules. |
+| A calibrated prediction is labelled `Trained model vX` and stores its multipliers | Fixes and new cuts are judged by the same model that made the report, even after a newer calibration. |
+| The biggest drop is compared after the first 3 seconds | Every video loses most viewers at the start, so finding that drop would score 100% for any method. |
+| Graphs are compared only at the points entered | Filling gaps would invent results. |
+| A lead under 1 point over a baseline is not called a win | With so few reels it is as likely to be luck. |
+| Locked predictions are copies that no route can change, and outlive their video | Otherwise a miss could be deleted. |
+| A CSV import is all or nothing | A half-imported file is hard to correct. |
