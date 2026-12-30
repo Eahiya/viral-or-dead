@@ -1,7 +1,7 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 
-export type Stage = "visuals" | "audio" | "faces" | "text" | "speech" | "prediction";
+export type Stage = "rendering" | "visuals" | "audio" | "faces" | "text" | "speech" | "prediction";
 export type CurvePoint = { time: number; retention: number; low: number; high: number };
 export type Drop = {
   second: number;
@@ -73,6 +73,10 @@ export type FixRun = {
   steps: Step[];
   report: FixReport | null;
 };
+export type CutRun = Progress & {
+  prediction: Prediction | null;
+  comparison: Simulation | null;
+};
 export type Word = { start: number; end: number; text: string };
 export type TextSample = { time: number; lines: { text: string }[] };
 export type Content = {
@@ -128,24 +132,30 @@ export async function fetchContent(id: string): Promise<Content | null> {
   }
 }
 
-/** Null when nobody has looked for fixes yet. */
-export async function fetchFixes(id: string): Promise<FixRun | null | "offline"> {
+/** Null when nobody has started one yet. */
+export const fetchFixes = (id: string) => fetchRun<FixRun>(`${API_URL}/analyses/${id}/fixes`);
+export const fetchCut = (id: string) => fetchRun<CutRun>(`${API_URL}/analyses/${id}/cut`);
+
+async function fetchRun<Run>(url: string): Promise<Run | null | "offline"> {
   try {
-    const response = await fetch(`${API_URL}/analyses/${id}/fixes`, {
+    const response = await fetch(url, {
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });
-    return response.ok ? ((await response.json()) as FixRun | null) : "offline";
+    return response.ok ? ((await response.json()) as Run | null) : "offline";
   } catch {
     return "offline";
   }
 }
 
-export async function startFixes(id: string): Promise<boolean> {
+export const startFixes = (id: string) => start(`${API_URL}/analyses/${id}/fixes`, [409]);
+export const makeCut = (id: string) => start(`${API_URL}/analyses/${id}/cut`);
+
+async function start(url: string, alsoFine: number[] = []): Promise<boolean> {
   try {
-    const response = await fetch(`${API_URL}/analyses/${id}/fixes`, { method: "POST" });
+    const response = await fetch(url, { method: "POST" });
     // 409 means that it is already running, for example in another tab.
-    return response.ok || response.status === 409;
+    return response.ok || alsoFine.includes(response.status);
   } catch {
     return false;
   }
@@ -169,6 +179,9 @@ export const followProgress = (
 
 export const followFixes = (id: string, onStep: (run: FixRun) => void, onEnd: () => void) =>
   follow(`${API_URL}/analyses/${id}/fixes/events`, onStep, onEnd);
+
+export const followCut = (id: string, onState: (run: CutRun) => void, onEnd: () => void) =>
+  follow(`${API_URL}/analyses/${id}/cut/events`, onState, onEnd);
 
 function follow<State extends { status: Status }>(
   url: string,
@@ -201,6 +214,9 @@ export async function deleteAnalysis(id: string): Promise<boolean> {
 }
 
 export const videoUrl = (id: string) => `${API_URL}/analyses/${id}/video`;
+export const cutUrl = (id: string) => `${API_URL}/analyses/${id}/cut/video`;
+/** Opens as a download with a readable name. */
+export const cutDownloadUrl = (id: string) => `${cutUrl(id)}?save=true`;
 
 /** Problems we can see without sending the file. The API checks the content itself. */
 export function precheck(file: { size: number }): string | null {

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { AlertDialog } from "radix-ui";
 import { useState } from "react";
 
-import { deleteAnalysis, retryAnalysis } from "@/lib/api";
+import { deleteAnalysis, makeCut, retryAnalysis } from "@/lib/api";
 
 export function RetryButton({ id, onRestart }: { id: string; onRestart: () => void }) {
   const [state, setState] = useState<"idle" | "starting" | "failed">("idle");
@@ -25,6 +25,38 @@ export function RetryButton({ id, onRestart }: { id: string; onRestart: () => vo
       >
         {state === "starting" ? "Starting" : "Run the analysis again"}
       </button>
+      <p role="alert">
+        {state === "failed" && "It could not be started. Check System status, then try again."}
+      </p>
+    </div>
+  );
+}
+
+/** Starts the new cut and opens the page that shows it, or calls `onStart` when already there. */
+export function MakeCutButton({ id, onStart }: { id: string; onStart?: () => void }) {
+  const router = useRouter();
+  const [state, setState] = useState<"idle" | "starting" | "failed">("idle");
+
+  async function start() {
+    setState("starting");
+    if (!(await makeCut(id))) return setState("failed");
+    if (onStart) onStart();
+    else router.push(`/a/${id}/fix`);
+  }
+
+  return (
+    <div className="mt-8">
+      <button
+        type="button"
+        onClick={start}
+        disabled={state === "starting"}
+        className="cursor-pointer border border-ink bg-ink px-5 py-3 font-semibold text-ground"
+      >
+        {state === "starting" ? "Starting" : "Fix it"}
+      </button>
+      <p className="mt-3 text-sm text-muted">
+        Makes a new cut with the tested edits. Your video is not changed.
+      </p>
       <p role="alert">
         {state === "failed" && "It could not be started. Check System status, then try again."}
       </p>

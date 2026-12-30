@@ -206,7 +206,7 @@ function Player({
   );
 }
 
-function Clock({ playback, duration }: { playback: Playback; duration: number }) {
+export function Clock({ playback, duration }: { playback: Playback; duration: number }) {
   const [second, setSecond] = useState(0);
   useMotionValueEvent(playback.time, "change", (time) => setSecond(Math.floor(time)));
   return (

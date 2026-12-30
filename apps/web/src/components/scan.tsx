@@ -47,27 +47,36 @@ export function Scan({ analysis }: { analysis: Analysis }) {
         <h1 role="status" className="font-display text-title font-extrabold text-balance">
           {running ? "Examining your reel" : "Waiting to start"}
         </h1>
-        <div aria-hidden className="mt-8 grid h-20 grid-cols-6 grid-rows-[100%] bg-panel sm:h-32">
-          {rows.map((row) => (
-            <StageBeat key={row.stage} row={row} />
-          ))}
-        </div>
-        <ol className="mt-6 max-w-2xl">
-          {rows.map((row) => (
-            <li
-              key={row.stage}
-              aria-current={row.phase === "current" ? "step" : undefined}
-              className={`flex justify-between gap-6 border-b border-rule py-3 ${
-                row.phase === "waiting" || row.phase === "skipped" ? "text-muted" : ""
-              } ${row.phase === "current" ? "font-semibold" : ""}`}
-            >
-              <span>{row.label}</span>
-              <span className="shrink-0 tabular-nums">{row.state}</span>
-            </li>
-          ))}
-        </ol>
+        <StageList rows={rows} />
       </div>
     </div>
+  );
+}
+
+/** What a job has finished, is doing and still has to do. */
+export function StageList({ rows }: { rows: StageRow[] }) {
+  return (
+    <>
+      <div aria-hidden className="mt-8 grid h-20 auto-cols-fr grid-flow-col grid-rows-[100%] bg-panel sm:h-32">
+        {rows.map((row) => (
+          <StageBeat key={row.stage} row={row} />
+        ))}
+      </div>
+      <ol className="mt-6 max-w-2xl">
+        {rows.map((row) => (
+          <li
+            key={row.stage}
+            aria-current={row.phase === "current" ? "step" : undefined}
+            className={`flex justify-between gap-6 border-b border-rule py-3 ${
+              row.phase === "waiting" || row.phase === "skipped" ? "text-muted" : ""
+            } ${row.phase === "current" ? "font-semibold" : ""}`}
+          >
+            <span>{row.label}</span>
+            <span className="shrink-0 tabular-nums">{row.state}</span>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 

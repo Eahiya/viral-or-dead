@@ -1,5 +1,5 @@
-import { type MotionValue, useAnimationFrame, useMotionValue } from "motion/react";
-import { type RefObject, useRef, useState } from "react";
+import { type MotionValue, useAnimationFrame, useMotionValue, useMotionValueEvent } from "motion/react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 
 export type Playback = {
   time: MotionValue<number>;
@@ -80,4 +80,30 @@ export function usePlayback(
     },
   };
   return [video, playback];
+}
+
+// Correcting a smaller gap than this while playing would be more visible than the gap.
+const DRIFT_SECONDS = 0.15;
+
+/** Keeps a second video on the same clock. Shorter videos wait on their last frame. */
+export function useFollower(
+  leader: Playback,
+  duration: number,
+): [RefObject<HTMLVideoElement | null>, () => void] {
+  const video = useRef<HTMLVideoElement>(null);
+
+  function follow() {
+    const element = video.current;
+    if (!element || element.seeking) return;
+    const to = Math.min(leader.time.get(), duration);
+    const run = leader.playing && to < duration;
+    if (run && element.paused) element.play().catch(() => {});
+    if (!run && !element.paused) element.pause();
+    const gap = Math.abs(element.currentTime - to);
+    if (gap > (run ? DRIFT_SECONDS : 0.02)) element.currentTime = to;
+  }
+
+  useMotionValueEvent(leader.time, "change", follow);
+  useEffect(follow);
+  return [video, follow];
 }

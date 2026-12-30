@@ -3,6 +3,7 @@
 import { useReducedMotion } from "motion/react";
 import { useEffect, useState } from "react";
 
+import { MakeCutButton } from "@/components/report-actions";
 import {
   type Fix,
   type FixReport,
@@ -15,8 +16,8 @@ import {
 } from "@/lib/api";
 import { formatTime } from "@/lib/chart";
 import { describeGain, summarise } from "@/lib/fixes";
+import { useRun } from "@/lib/run";
 
-const RECONNECT_MS = 2_000;
 const REPLAY_MS = 1_400;
 
 type Seek = (time: number) => void;
@@ -32,7 +33,7 @@ export function Fixes({
   weakMoments: number;
   onSeek: Seek;
 }) {
-  const [run, restart] = useFixes(id);
+  const [run, restart] = useRun(id, fetchFixes, followFixes);
   if (run === undefined) return null;
   const report = run !== "offline" && run?.status === "done" ? run.report : null;
   const steps = run === "offline" || run === null ? [] : run.steps;
@@ -55,6 +56,7 @@ export function Fixes({
             )}
           </div>
           {report && report.fixes.length > 0 && <FixList fixes={report.fixes} onSeek={onSeek} />}
+          {report?.combined && <MakeCutButton id={id} />}
           {(run === null || (run !== "offline" && !isActive(run))) && (
             <StartButton id={id} label={run ? "Look again" : "Find fixes"} onStart={restart} />
           )}
@@ -69,47 +71,6 @@ export function Fixes({
       </div>
     </section>
   );
-}
-
-function useFixes(id: string): [FixRun | null | "offline" | undefined, () => void] {
-  const [run, setRun] = useState<FixRun | null | "offline">();
-  const [round, setRound] = useState(0);
-
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let stopFollowing = () => {};
-
-    async function load() {
-      const next = await fetchFixes(id);
-      if (stopped) return;
-      setRun(next);
-      if (next === "offline") {
-        timer = setTimeout(load, RECONNECT_MS);
-      } else if (next && isActive(next)) {
-        let finished = false;
-        stopFollowing = followFixes(
-          id,
-          (state) => {
-            finished = !isActive(state);
-            setRun(state);
-          },
-          () => {
-            if (!stopped && !finished) timer = setTimeout(load, RECONNECT_MS);
-          },
-        );
-      }
-    }
-
-    void load();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      stopFollowing();
-    };
-  }, [id, round]);
-
-  return [run, () => setRound((n) => n + 1)];
 }
 
 function Waiting({ run }: { run: FixRun | null | "offline" }) {

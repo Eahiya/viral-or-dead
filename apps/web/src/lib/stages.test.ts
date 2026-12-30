@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Progress, Stage } from "./api";
-import { stageRows } from "./stages";
+import { CUT_ORDER, stageRows } from "./stages";
 
 const at = (stage: Stage | null, progress = 0): Progress => ({
   status: stage ? "running" : "queued",
@@ -26,5 +26,18 @@ describe("stageRows", () => {
     const rows = states(at("prediction"), false);
     expect(rows[1]).toBe("No audio track");
     expect(rows[4]).toBe("No audio track");
+  });
+});
+
+describe("the stages of a new cut", () => {
+  it("start with rendering and leave out what has no audio", () => {
+    const rows = stageRows(
+      { status: "running", stage: "rendering", progress: 0.42, error: null },
+      false,
+      CUT_ORDER,
+    );
+    expect(rows[0]).toMatchObject({ label: "Rendering the new cut", state: "42%" });
+    expect(rows.find((r) => r.stage === "speech")!.phase).toBe("skipped");
+    expect(rows.some((r) => r.stage === "prediction")).toBe(false);
   });
 });
