@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from vod_analysis import Features, SecondFeatures
 from vod_model.hazard import average_watch_time, retention_curve
-from vod_model.schema import CurvePoint, Drop, Evidence, Prediction, SignalName
+from vod_model.schema import CurvePoint, Drop, Evidence, Prediction, SignalName, Verdict
 
 SOURCE = "Heuristic estimate"
 MAX_DROPS = 3
@@ -28,6 +28,11 @@ class SignalRule(BaseModel):
         return min(1.0, max(0.0, (value - self.starts) / (self.full - self.starts)))
 
 
+class VerdictLimits(BaseModel):
+    viral: float
+    survives: float
+
+
 class HeuristicConfig(BaseModel):
     version: str
     base: float
@@ -38,6 +43,7 @@ class HeuristicConfig(BaseModel):
     band_low_factor: float
     band_high_factor: float
     min_reported_loss: float
+    verdict: VerdictLimits
     signals: dict[SignalName, SignalRule]
 
 
@@ -137,15 +143,25 @@ def predict(features: Features) -> Prediction:
         curve[i] * ((1 - expected[i]) ** lengths[i] - (1 - hazards[i]) ** lengths[i])
         for i in range(len(rows))
     ]
+    watched = average_watch_time(curve, lengths)
+    score = watched / sum(lengths)
     return Prediction(
         source=SOURCE,
         config_version=config.version,
         points=points,
-        average_watch=round(average_watch_time(curve, lengths), 2),
+        average_watch=round(watched, 2),
         average_watch_low=round(average_watch_time(low, lengths), 2),
         average_watch_high=round(average_watch_time(high, lengths), 2),
+        score=round(score, 4),
+        verdict=judge(score, config.verdict),
         drops=pick_drops(lost, evidence, config.min_reported_loss),
     )
+
+
+def judge(score: float, limits: VerdictLimits) -> Verdict:
+    if score >= limits.viral:
+        return "viral"
+    return "survives" if score >= limits.survives else "dead"
 
 
 def pick_drops(

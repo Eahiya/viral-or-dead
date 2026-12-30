@@ -34,6 +34,12 @@ band_high_factor = 1.6
 # Signals that cost less than this share of all viewers are not reported as weak moments.
 min_reported_loss = 0.003
 
+# The playful verdict. Both limits are hand-set shares of the video that an average viewer watches.
+# Longer videos find it harder: with no weak moment at all, 30 s scores 0.62 and 90 s scores 0.38.
+[verdict]
+viral = 0.55
+survives = 0.35
+
 # The same shot held for a long time gives the eye nothing new. Measured in seconds since the last cut.
 [signals.static_shot]
 weight = 0.025

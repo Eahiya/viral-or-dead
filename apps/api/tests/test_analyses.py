@@ -247,7 +247,11 @@ def test_retry_without_a_queue_stays_failed(
 
 def test_content_and_its_removal(client: TestClient, still_then_busy: Path) -> None:
     analysis_id = upload(client, still_then_busy).json()["id"]
-    assert client.get(f"/analyses/{analysis_id}/content").json() == {"speech": None, "text": None}
+    assert client.get(f"/analyses/{analysis_id}/content").json() == {
+        "cuts": [],
+        "speech": None,
+        "text": None,
+    }
     words = {"language": "en", "words": [{"start": 0, "end": 1, "text": "hi"}]}
     with open_session() as session, session.begin():
         session.add(
@@ -255,7 +259,16 @@ def test_content_and_its_removal(client: TestClient, still_then_busy: Path) -> N
                 analysis_id=UUID(analysis_id), step="speech", version="1", data={"result": words}
             )
         )
-    assert client.get(f"/analyses/{analysis_id}/content").json()["speech"] == words
+        session.add(
+            StepResult(
+                analysis_id=UUID(analysis_id),
+                step="visuals",
+                version="1",
+                data={"result": {"cuts": [1.5]}},
+            )
+        )
+    content = client.get(f"/analyses/{analysis_id}/content").json()
+    assert (content["cuts"], content["speech"]) == ([1.5], words)
     client.delete(f"/analyses/{analysis_id}")
     with open_session() as session:
         assert session.query(StepResult).count() == 0

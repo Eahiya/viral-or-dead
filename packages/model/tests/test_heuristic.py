@@ -1,5 +1,7 @@
+import pytest
+
 from vod_analysis import Features, SecondFeatures
-from vod_model.heuristic import load_config, predict
+from vod_model.heuristic import judge, load_config, predict
 
 LIVELY, STILL = 0.1, 0.0
 FAST_CUTS = [float(s) for s in range(1, 10)]
@@ -149,3 +151,22 @@ def test_talking_softens_a_long_still_shot() -> None:
     talking = predict(build(10, [], still, steady(10), [1.0] * 10, [True] * 10))
     silent = predict(build(10, [], still, steady(10), [0.0] * 10, [True] * 10))
     assert talking.average_watch > silent.average_watch
+
+
+def test_the_score_is_the_share_of_the_video_watched() -> None:
+    result = predict(build(10, FAST_CUTS, [LIVELY] * 10, steady(10)))
+    assert result.score == pytest.approx(result.average_watch / 10, abs=0.001)
+    assert result.verdict == "viral"
+
+
+def test_a_dead_video_is_called_dead() -> None:
+    quiet = [-80.0] * 60
+    assert predict(build(60, [], [STILL] * 60, quiet, speech=[0] * 60)).verdict == "dead"
+
+
+@pytest.mark.parametrize(
+    ("score", "verdict"),
+    [(0.55, "viral"), (0.549, "survives"), (0.35, "survives"), (0.349, "dead")],
+)
+def test_verdict_limits(score: float, verdict: str) -> None:
+    assert judge(score, load_config().verdict) == verdict
