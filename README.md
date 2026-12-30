@@ -3,9 +3,9 @@
 Upload a short vertical video and see the second viewers are predicted to swipe away, why, and how a
 different cut might hold them longer.
 
-**Status: Phase 2.** Upload a reel and get a heuristic retention curve based on cuts, motion, sound, speech
-and on-screen text.
-The rules are hand-set and have not been tested against real viewers.
+**Status: Phase 3.** Upload a reel, watch the scan, and get a report where the video, the predicted
+retention curve and a timeline of cuts, speech, text and sound move together. The curve is a heuristic
+estimate: its rules are hand-set and have not been tested against real viewers.
 
 ## Run it
 

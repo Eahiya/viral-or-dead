@@ -13,6 +13,10 @@ Faces, brightness, contrast, beats and loop similarity are measured but not used
 **The shaded band** is the curve with every chance of leaving multiplied by 0.6 and by 1.6. It shows
 sensitivity to the rules being wrong. It is not a statistical confidence interval.
 
+**The verdict** is a playful label on the predicted retention score, which is the share of the video an
+average viewer is predicted to watch. From 55% it says viral, from 35% survives, and below that dead. Both
+limits are hand-set.
+
 **Do not use it to** predict views, or as proof that an edit will keep viewers.
 
 Measured evaluation against baselines arrives in Phase 6.

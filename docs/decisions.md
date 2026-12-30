@@ -22,3 +22,8 @@
 | Each step's result is stored with a version | Running an analysis again skips finished steps. Changing a step's version makes only that step run again. |
 | Live updates carry the state in the database, not the message | A lost message can delay the page but never make it show something untrue. |
 | Only counted progress is shown as a percentage | Steps that cannot count their work say "Running". |
+| React's own `ViewTransition` for the move from thumbnail to scan to report | Next.js supports it without setup, and browsers without it simply skip the animation. |
+| Motion for the playhead and the reveal | One shared value moves the video, the curve and the timeline without redrawing the chart 60 times a second. |
+| Radix for tabs and the delete dialog | Keyboard and screen reader behaviour is already right, and it brings no styling. |
+| Heartbeats are drawn on the curve, but only between true values | The line keeps its meaning, beat height shows the share still watching, and exact figures are written above the chart. |
+| Hovering shows a moment, clicking or dragging moves the playhead | Hovering while the video plays does nothing, so playback is never interrupted by accident. |
