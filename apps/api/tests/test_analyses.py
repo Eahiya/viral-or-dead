@@ -13,7 +13,7 @@ from vod_api.db import open_session
 from vod_api.events import get_changes
 from vod_api.jobs import QueueUnavailable, get_queue
 from vod_api.main import app
-from vod_api.models import Analysis, FixRun, Job, StepResult
+from vod_api.models import Analysis, CutRun, FixRun, Job, StepResult
 from vod_api.storage import LocalStorage
 
 
@@ -365,6 +365,124 @@ def test_deleting_removes_the_fixes(client: TestClient, still_then_busy: Path) -
         assert session.query(FixRun).count() == 0
 
 
+TESTED: dict[str, object] = {
+    "source": "Rule-based",
+    "fixes": [],
+    "before": 0.4,
+    "combined": {
+        "operations": [{"kind": "remove", "start": 0, "end": 2}],
+        "duration": 4,
+        "score": 0.6,
+        "average_watch": 2.4,
+        "from_length": 0.01,
+        "gain": 0.19,
+    },
+}
+
+
+def with_fixes(client: TestClient, video: Path, report: dict[str, object] = TESTED) -> str:
+    analysis_id = finished(client, video)
+    client.post(f"/analyses/{analysis_id}/fixes")
+    set_run(analysis_id, status="done", report=report)
+    return analysis_id
+
+
+def set_cut(analysis_id: str, **values: object) -> None:
+    with open_session() as session, session.begin():
+        run = session.get(CutRun, UUID(analysis_id))
+        assert run is not None
+        for name, value in values.items():
+            setattr(run, name, value)
+
+
+def test_a_cut_needs_a_tested_edit(client: TestClient, still_then_busy: Path) -> None:
+    analysis_id = finished(client, still_then_busy)
+    assert client.get(f"/analyses/{analysis_id}/cut").json() is None
+    assert client.post(f"/analyses/{analysis_id}/cut").status_code == 409
+    analysis_id = with_fixes(client, still_then_busy, {**TESTED, "combined": None})
+    assert client.post(f"/analyses/{analysis_id}/cut").status_code == 409
+
+
+def test_a_cut_is_made_once_and_again_only_after_a_failure(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    analysis_id = with_fixes(client, still_then_busy)
+    job: tuple[UUID, Job] = (UUID(analysis_id), "cut")
+    for _ in range(2):
+        response = client.post(f"/analyses/{analysis_id}/cut")
+        assert (response.status_code, response.json()["status"]) == (202, "queued")
+    assert queue.jobs.count(job) == 1
+
+    queue.lost = True
+    body = client.get(f"/analyses/{analysis_id}/cut").json()
+    assert body["status"] == "failed" and body["error"]
+    queue.lost = False
+    assert client.post(f"/analyses/{analysis_id}/cut").json()["error"] is None
+    assert queue.jobs.count(job) == 2
+
+    set_cut(analysis_id, status="failed")
+    queue.down = True
+    assert client.post(f"/analyses/{analysis_id}/cut").status_code == 503
+    assert client.get(f"/analyses/{analysis_id}/cut").json()["status"] == "failed"
+
+
+def test_the_new_cut_can_be_watched_and_saved(
+    client: TestClient, storage: LocalStorage, still_then_busy: Path, tmp_path: Path
+) -> None:
+    analysis_id = with_fixes(client, still_then_busy)
+    client.post(f"/analyses/{analysis_id}/cut")
+    address = f"/analyses/{analysis_id}/cut/video"
+    made = tmp_path / "made.mp4"
+    made.write_bytes(b"0123456789")
+    storage.put(f"{analysis_id}/cut.mp4", made)
+    # Not before it is finished.
+    assert client.get(address).status_code == 404
+    set_cut(analysis_id, status="done")
+    part = client.get(address, headers={"Range": "bytes=2-4"})
+    assert (part.status_code, part.content) == (206, b"234")
+    assert part.headers["content-disposition"].startswith("inline")
+    saved = client.get(address, params={"save": "true"})
+    assert saved.headers["content-disposition"].startswith("attachment")
+    assert "my%20reel%20new%20cut.mp4" in saved.headers["content-disposition"]
+
+    client.delete(f"/analyses/{analysis_id}")
+    assert stored_files(storage) == []
+    with open_session() as session:
+        assert session.query(CutRun).count() == 0
+
+
+def test_a_hostile_name_cannot_add_headers(
+    client: TestClient, storage: LocalStorage, still_then_busy: Path, tmp_path: Path
+) -> None:
+    analysis_id = with_fixes(client, still_then_busy)
+    client.post(f"/analyses/{analysis_id}/cut")
+    made = tmp_path / "made.mp4"
+    made.write_bytes(b"0")
+    storage.put(f"{analysis_id}/cut.mp4", made)
+    set_cut(analysis_id, status="done")
+    set_row(analysis_id, filename='../a"; filename="evil.exe\\\r\nX-Bad: 1.mp4')
+    headers = client.get(f"/analyses/{analysis_id}/cut/video?save=true").headers
+    assert "x-bad" not in headers
+    assert "evil.exe" not in headers["content-disposition"].replace("%22", "").split("'")[0]
+
+
+def test_looking_for_fixes_again_drops_the_old_cut(
+    client: TestClient, still_then_busy: Path
+) -> None:
+    analysis_id = with_fixes(client, still_then_busy)
+    client.post(f"/analyses/{analysis_id}/cut")
+    client.post(f"/analyses/{analysis_id}/fixes")
+    assert client.get(f"/analyses/{analysis_id}/cut").json() is None
+
+
+def test_cut_events_end_with_the_cut(client: TestClient, still_then_busy: Path) -> None:
+    analysis_id = with_fixes(client, still_then_busy)
+    client.post(f"/analyses/{analysis_id}/cut")
+    set_cut(analysis_id, status="failed", error="Broken")
+    text = client.get(f"/analyses/{analysis_id}/cut/events").text
+    assert text.count("data: ") == 1 and "Broken" in text
+
+
 def test_unknown_analysis_is_404(client: TestClient) -> None:
     for response in (
         client.get(f"/analyses/{uuid4()}/events"),
@@ -375,6 +493,10 @@ def test_unknown_analysis_is_404(client: TestClient) -> None:
         client.get(f"/analyses/{uuid4()}/fixes"),
         client.get(f"/analyses/{uuid4()}/fixes/events"),
         client.post(f"/analyses/{uuid4()}/fixes"),
+        client.get(f"/analyses/{uuid4()}/cut"),
+        client.get(f"/analyses/{uuid4()}/cut/events"),
+        client.get(f"/analyses/{uuid4()}/cut/video"),
+        client.post(f"/analyses/{uuid4()}/cut"),
         client.delete(f"/analyses/{uuid4()}"),
     ):
         assert response.status_code == 404

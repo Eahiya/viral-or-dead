@@ -1,12 +1,17 @@
 import logging
+import tempfile
 import time
+from collections.abc import Callable
+from functools import partial
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import CursorResult, Update, update
 
-from vod_agent import AgentConfig, Case, Step, Usage, find_fixes
-from vod_analysis import Features, StepName, VideoInfo, measure
+from vod_agent import AgentConfig, Case, NoCache, Report, Step, Usage, compare, find_fixes
+from vod_analysis import Features, VideoInfo, measure, probe
+from vod_analysis.edits import compile_plan, render_final
 from vod_analysis.text import ScreenText
 from vod_api import storage
 from vod_api.content import load_content
@@ -14,7 +19,7 @@ from vod_api.db import open_session
 from vod_api.events import announce
 from vod_api.fixes import start_fixes
 from vod_api.jobs import QueueUnavailable, get_queue, get_redis
-from vod_api.models import Analysis, FixRun, Stage, StepResult
+from vod_api.models import Analysis, CutRun, CutStage, FixRun, StepResult
 from vod_api.settings import get_settings
 from vod_model import Prediction, predict
 
@@ -22,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 FAILED = "The video could not be analysed. Run it again, or export the video afresh."
 FIXES_FAILED = "Looking for fixes failed. The report above is not affected."
+CUT_FAILED = "The new cut could not be made. Your original video is not affected."
 # Often enough to look live, rarely enough not to slow the analysis down.
 PROGRESS_SECONDS = 0.3
 
@@ -36,6 +42,10 @@ def save(analysis_id: UUID, **values: Any) -> None:
 
 def save_run(analysis_id: UUID, **values: Any) -> None:
     write(update(FixRun).where(FixRun.analysis_id == analysis_id).values(**values), analysis_id)
+
+
+def save_cut(analysis_id: UUID, **values: Any) -> None:
+    write(update(CutRun).where(CutRun.analysis_id == analysis_id).values(**values), analysis_id)
 
 
 def write(change: Update, analysis_id: UUID) -> None:
@@ -69,17 +79,17 @@ class StoredSteps:
 
 
 class ProgressReporter:
-    def __init__(self, analysis_id: UUID) -> None:
-        self.analysis_id = analysis_id
-        self.stage: Stage | None = None
+    def __init__(self, save: Callable[..., None]) -> None:
+        self.save = save
+        self.stage: CutStage | None = None
         self.saved_at = 0.0
 
-    def __call__(self, stage: StepName, share: float) -> None:
+    def __call__(self, stage: CutStage, share: float) -> None:
         now = time.monotonic()
         if stage == self.stage and now - self.saved_at < PROGRESS_SECONDS:
             return
         self.stage, self.saved_at = stage, now
-        save(self.analysis_id, status="running", stage=stage, progress=round(share, 3))
+        self.save(status="running", stage=stage, progress=round(share, 3))
 
 
 def analyse(job_id: str) -> None:
@@ -105,7 +115,7 @@ def run(analysis_id: UUID) -> None:
         storage.get_storage().local_path(row.video_key),
         VideoInfo.model_validate(row.video),
         StoredSteps(analysis_id),
-        ProgressReporter(analysis_id),
+        ProgressReporter(partial(save, analysis_id)),
     )
     save(analysis_id, stage="prediction", progress=0)
     prediction = predict(features)
@@ -163,3 +173,59 @@ def run_fixes(analysis_id: UUID) -> None:
             logger.info("Fixes for %s used %s", analysis_id, usage)
             save_run(analysis_id, usage=usage.model_dump())
     save_run(analysis_id, status="done", report=report.model_dump(mode="json"))
+
+
+def make_cut(analysis_id: str) -> None:
+    video_id = UUID(analysis_id)
+    try:
+        run_cut(video_id)
+    except Deleted:
+        logger.info("The new cut of %s is no longer wanted", video_id)
+    except Exception:
+        logger.exception("Making the new cut of %s failed", video_id)
+        try:
+            save_cut(video_id, status="failed", stage=None, progress=0, error=CUT_FAILED)
+        except Deleted:
+            logger.info("The new cut of %s is no longer wanted", video_id)
+
+
+def run_cut(analysis_id: UUID) -> None:
+    with open_session() as session:
+        row = session.get(Analysis, analysis_id)
+        fixes = session.get(FixRun, analysis_id)
+    if row is None or fixes is None or fixes.report is None:
+        raise Deleted
+    combined = Report.model_validate(fixes.report).combined
+    if combined is None:
+        raise Deleted
+    info = VideoInfo.model_validate(row.video)
+    report = ProgressReporter(partial(save_cut, analysis_id))
+    report("rendering", 0)
+    files = storage.get_storage()
+    with tempfile.TemporaryDirectory(prefix="vod-cut-") as folder:
+        made = Path(folder) / "cut.mp4"
+        cut = compile_plan(combined.operations, info.duration)
+        render_final(files.local_path(row.video_key), info, cut, made, partial(report, "rendering"))
+        # The finished file is measured, so the comparison is about what can be downloaded.
+        new_info = probe(made)
+        prediction = predict(measure(made, new_info, NoCache(), report))
+        with open_session() as session, session.begin():
+            # The lock stops a delete from slipping in between and leaving the file behind.
+            if session.get(CutRun, analysis_id, with_for_update=True) is None:
+                raise Deleted
+            files.put(row.cut_key, made)
+    comparison = compare(
+        combined.operations,
+        Prediction.model_validate(row.prediction),
+        info.duration,
+        prediction,
+        new_info.duration,
+    )
+    save_cut(
+        analysis_id,
+        status="done",
+        stage=None,
+        progress=0,
+        prediction=prediction.model_dump(),
+        comparison=comparison.model_dump(mode="json"),
+    )

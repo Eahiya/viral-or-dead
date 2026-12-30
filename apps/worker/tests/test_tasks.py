@@ -6,14 +6,15 @@ from pydantic import SecretStr
 from sqlalchemy import Engine
 
 from vod_agent import Usage
-from vod_analysis import STEPS, StepName, VideoInfo, probe
+from vod_analysis import STEPS, Features, StepName, VideoInfo, probe
 from vod_analysis.progress import Progress
 from vod_analysis.speech import Speech
 from vod_api.db import open_session
 from vod_api.jobs import QueueUnavailable
-from vod_api.models import Analysis, FixRun, Job, StepResult
+from vod_api.models import Analysis, CutRun, FixRun, Job, StepResult
 from vod_api.settings import Settings
 from vod_api.storage import LocalStorage
+from vod_model import Prediction, predict
 from vod_worker import tasks
 
 
@@ -277,3 +278,88 @@ def test_deleting_while_looking_for_fixes_leaves_nothing(
     tasks.look_for_fixes(str(analysis_id))
     with open_session() as session:
         assert session.query(FixRun).count() == 0
+
+
+def add_cut(storage: LocalStorage, video: Path, tmp_path: Path) -> UUID:
+    """An analysis with fixes, and a new cut waiting to be made."""
+    analysis_id = add_analysis(storage, video, tmp_path)
+    tasks.analyse(str(analysis_id))
+    tasks.look_for_fixes(str(analysis_id))
+    with open_session() as session, session.begin():
+        session.add(CutRun(analysis_id=analysis_id, status="queued", progress=0))
+    return analysis_id
+
+
+def load_cut(analysis_id: UUID) -> CutRun | None:
+    with open_session() as session:
+        return session.get(CutRun, analysis_id)
+
+
+def test_the_new_cut_is_rendered_measured_and_compared(
+    database: Engine,
+    storage: LocalStorage,
+    still_then_busy: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analysis_id = add_cut(storage, still_then_busy, tmp_path)
+    seen: list[str | None] = []
+
+    def look(*_: object) -> None:
+        run = load_cut(analysis_id)
+        if run and run.stage not in seen:
+            seen.append(run.stage)
+
+    monkeypatch.setattr(tasks, "announce", look)
+    tasks.make_cut(str(analysis_id))
+    run = load_cut(analysis_id)
+    assert run is not None and (run.status, run.error) == ("done", None)
+    assert seen == ["rendering", *STEPS, None]
+    assert run.prediction is not None and run.comparison is not None
+    made = probe(storage.local_path(f"{analysis_id}/cut.mp4"))
+    assert run.prediction["points"][-1]["time"] == pytest.approx(made.duration, abs=0.01)
+    assert run.comparison["score"] == run.prediction["score"]
+    # What the quick copy promised, the real file keeps.
+    report = load_run(analysis_id).report
+    assert report is not None
+    assert run.comparison["gain"] == pytest.approx(report["combined"]["gain"], abs=0.02)
+
+
+def test_a_failed_cut_leaves_the_report_and_no_file(
+    database: Engine,
+    storage: LocalStorage,
+    still_then_busy: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analysis_id = add_cut(storage, still_then_busy, tmp_path)
+
+    def broken(*_: object) -> None:
+        raise RuntimeError("/secret/path broke")
+
+    monkeypatch.setattr(tasks, "render_final", broken)
+    tasks.make_cut(str(analysis_id))
+    run = load_cut(analysis_id)
+    assert run is not None and run.status == "failed"
+    assert run.error is not None and "secret" not in run.error
+    assert load_run(analysis_id).status == "done"
+    assert not storage.local_path(f"{analysis_id}/cut.mp4").exists()
+
+
+def test_a_cut_that_is_no_longer_wanted_is_not_stored(
+    database: Engine,
+    storage: LocalStorage,
+    still_then_busy: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analysis_id = add_cut(storage, still_then_busy, tmp_path)
+    def drop_then_predict(features: Features) -> Prediction:
+        with open_session() as session, session.begin():
+            session.delete(session.get(CutRun, analysis_id))
+        return predict(features)
+
+    monkeypatch.setattr(tasks, "predict", drop_then_predict)
+    tasks.make_cut(str(analysis_id))
+    assert load_cut(analysis_id) is None
+    assert not storage.local_path(f"{analysis_id}/cut.mp4").exists()

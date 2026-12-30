@@ -16,13 +16,14 @@ from vod_api.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
-# Most urgent first: a new upload is analysed before older reports get their fixes.
-QUEUES: tuple[Job, ...] = ("analysis", "fixes")
+# Most urgent first. People wait for a cut or an upload, but can read while fixes are found.
+QUEUES: tuple[Job, ...] = ("cut", "analysis", "fixes")
 TASKS: dict[Job, str] = {
     "analysis": "vod_worker.tasks.analyse",
     "fixes": "vod_worker.tasks.look_for_fixes",
+    "cut": "vod_worker.tasks.make_cut",
 }
-TIMEOUT_SECONDS: dict[Job, int] = {"analysis": 600, "fixes": 1200}
+TIMEOUT_SECONDS: dict[Job, int] = {"analysis": 600, "fixes": 1200, "cut": 1200}
 # An idle RQ worker refreshes its heartbeat a little more often than this.
 WORKER_TTL_SECONDS = 30
 

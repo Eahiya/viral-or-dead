@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
+from vod_api.cut import router as cut_router
 from vod_api.fixes import router as fixes_router
 from vod_api.health import Check, HealthReport, ServiceName, get_checks, run_checks
 from vod_api.routes import router
@@ -17,6 +18,7 @@ app.add_middleware(
 )
 app.include_router(router)
 app.include_router(fixes_router)
+app.include_router(cut_router)
 
 
 @app.get("/health/live")

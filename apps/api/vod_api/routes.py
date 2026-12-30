@@ -18,7 +18,7 @@ from vod_api.content import Content, load_content
 from vod_api.db import open_session
 from vod_api.events import ChangeSource, get_changes
 from vod_api.jobs import JobQueue, QueueUnavailable, get_queue
-from vod_api.models import ACTIVE, Analysis, FixRun, Stage, Status, StepResult
+from vod_api.models import ACTIVE, Analysis, CutRun, FixRun, Stage, Status, StepResult
 from vod_model import Prediction
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
@@ -105,9 +105,12 @@ def remove(row: Analysis) -> None:
     # Files first: if this fails, the row is still there and deleting can be tried again.
     storage.get_storage().delete_folder(row.folder)
     with open_session() as session, session.begin():
+        session.execute(delete(CutRun).where(CutRun.analysis_id == row.id))
         session.execute(delete(FixRun).where(FixRun.analysis_id == row.id))
         session.execute(delete(StepResult).where(StepResult.analysis_id == row.id))
         session.execute(delete(Analysis).where(Analysis.id == row.id))
+    # Again, for a new cut that the worker stored in between. It cannot store one after this.
+    storage.get_storage().delete_folder(row.folder)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
