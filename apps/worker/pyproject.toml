@@ -1,0 +1,15 @@
+[project]
+name = "vod-worker"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = ["redis>=7", "rq>=3", "vod-api"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["vod_worker"]
+
+[tool.uv.sources]
+vod-api = { workspace = true }

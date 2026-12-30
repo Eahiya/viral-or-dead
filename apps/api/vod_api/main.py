@@ -1,0 +1,32 @@
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+
+from vod_api.health import Check, HealthReport, ServiceName, get_checks, run_checks
+from vod_api.settings import get_settings
+
+app = FastAPI(title="Viral or Dead API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().web_origins,
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type"],
+)
+
+
+@app.get("/health/live")
+def live() -> dict[str, str]:
+    """The process is running. Used by Docker."""
+    return {"status": "ok"}
+
+
+@app.get("/health")
+def health(
+    response: Response, checks: Annotated[dict[ServiceName, Check], Depends(get_checks)]
+) -> HealthReport:
+    """Every service the app depends on. Returns 503 when any of them is down."""
+    report = run_checks(checks)
+    if report.status != "ok":
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return report
