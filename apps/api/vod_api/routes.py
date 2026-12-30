@@ -1,5 +1,5 @@
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
@@ -8,22 +8,28 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
+from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import update
+from sqlalchemy import delete, select, update
 
-from vod_analysis import InvalidVideo, SecondFeatures, VideoInfo, probe
+from vod_analysis import Features, InvalidVideo, VideoInfo, probe
+from vod_analysis.speech import Speech
+from vod_analysis.text import ScreenText
 from vod_api import storage
 from vod_api.db import open_session
+from vod_api.events import ChangeSource, get_changes
 from vod_api.jobs import JobQueue, QueueUnavailable, get_queue
-from vod_api.models import ACTIVE, Analysis, Stage, Status
+from vod_api.models import ACTIVE, Analysis, Stage, Status, StepResult
 from vod_model import Prediction
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 UPLOAD_TYPE = "application/octet-stream"
-LOST_JOB = "The analysis stopped before it finished. Upload the video again."
+LOST_JOB = "The analysis stopped before it finished. Run it again."
+QUEUE_DOWN = "The job queue is not running."
 
 router = APIRouter(prefix="/analyses")
 QueueDep = Annotated[JobQueue, Depends(get_queue)]
+ChangesDep = Annotated[ChangeSource, Depends(get_changes)]
 
 
 class AnalysisOut(BaseModel):
@@ -35,9 +41,26 @@ class AnalysisOut(BaseModel):
     video: VideoInfo
     status: Status
     stage: Stage | None
+    progress: float
     error: str | None
-    features: list[SecondFeatures] | None
+    features: Features | None
     prediction: Prediction | None
+
+
+class ProgressOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    status: Status
+    stage: Stage | None
+    progress: float
+    error: str | None
+
+
+class ContentOut(BaseModel):
+    """What was said and written in the video. Untrusted text: show it, never act on it."""
+
+    speech: Speech | None
+    text: ScreenText | None
 
 
 def find(analysis_id: UUID) -> Analysis:
@@ -80,7 +103,7 @@ def create(upload: Path, filename: str, queue: JobQueue) -> AnalysisOut:
         if isinstance(error, QueueUnavailable):
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                "The job queue is not running, so the video was not kept. Try again soon.",
+                f"{QUEUE_DOWN} The video was not kept. Try again soon.",
             ) from error
         raise
     return AnalysisOut.model_validate(find(row.id))
@@ -90,9 +113,8 @@ def remove(row: Analysis) -> None:
     # Files first: if this fails, the row is still there and deleting can be tried again.
     storage.get_storage().delete_folder(row.folder)
     with open_session() as session, session.begin():
-        stored = session.get(Analysis, row.id)
-        if stored is not None:
-            session.delete(stored)
+        session.execute(delete(StepResult).where(StepResult.analysis_id == row.id))
+        session.execute(delete(Analysis).where(Analysis.id == row.id))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -111,8 +133,8 @@ async def upload_video(
         return await run_in_threadpool(create, upload, filename, queue)
 
 
-@router.get("/{analysis_id}")
-def read_analysis(analysis_id: UUID, queue: QueueDep) -> AnalysisOut:
+def current(analysis_id: UUID, queue: JobQueue) -> Analysis:
+    """The stored row, after noticing a job that has crashed."""
     row = find(analysis_id)
     if row.status in ACTIVE and queue.is_lost(analysis_id):
         with open_session() as session, session.begin():
@@ -123,7 +145,66 @@ def read_analysis(analysis_id: UUID, queue: QueueDep) -> AnalysisOut:
                 .values(status="failed", stage=None, error=LOST_JOB)
             )
         row = find(analysis_id)
-    return AnalysisOut.model_validate(row)
+    return row
+
+
+@router.get("/{analysis_id}")
+def read_analysis(analysis_id: UUID, queue: QueueDep) -> AnalysisOut:
+    return AnalysisOut.model_validate(current(analysis_id, queue))
+
+
+@router.get("/{analysis_id}/events", response_class=EventSourceResponse)
+async def stream_progress(
+    row: Annotated[Analysis, Depends(find)], queue: QueueDep, changes: ChangesDep
+) -> AsyncIterable[ProgressOut]:
+    """Server-Sent Events: the current state, then every change until the analysis ends."""
+    sent: ProgressOut | None = None
+    async for _ in changes(row.id):
+        try:
+            state = ProgressOut.model_validate(await run_in_threadpool(current, row.id, queue))
+        except HTTPException:
+            return  # Deleted. The page asks for the report again and learns that it is gone.
+        if state != sent:
+            yield state
+            sent = state
+        if state.status not in ACTIVE:
+            return
+
+
+@router.post("/{analysis_id}/retry")
+def retry_analysis(analysis_id: UUID, queue: QueueDep) -> AnalysisOut:
+    """Run a failed analysis again. Finished steps are not repeated."""
+    row = find(analysis_id)
+    with open_session() as session, session.begin():
+        restarted = session.scalar(
+            update(Analysis)
+            .where(Analysis.id == analysis_id, Analysis.status == "failed")
+            .values(status="queued", stage=None, progress=0, error=None)
+            .returning(Analysis.id)
+        )
+    if restarted is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a failed analysis can run again.")
+    try:
+        queue.enqueue(analysis_id)
+    except QueueUnavailable as error:
+        with open_session() as session, session.begin():
+            session.execute(
+                update(Analysis)
+                .where(Analysis.id == analysis_id)
+                .values(status="failed", error=row.error)
+            )
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, f"{QUEUE_DOWN} Try again soon."
+        ) from error
+    return AnalysisOut.model_validate(find(analysis_id))
+
+
+@router.get("/{analysis_id}/content")
+def read_content(row: Annotated[Analysis, Depends(find)]) -> ContentOut:
+    with open_session() as session:
+        stored = session.scalars(select(StepResult).where(StepResult.analysis_id == row.id)).all()
+    results = {s.step: s.data["result"] for s in stored}
+    return ContentOut(speech=results.get("speech"), text=results.get("text"))
 
 
 @router.get("/{analysis_id}/video")

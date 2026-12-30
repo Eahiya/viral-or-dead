@@ -1,18 +1,25 @@
-from collections.abc import Iterator
+import json
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
 from vod_api import routes
 from vod_api.db import open_session
+from vod_api.events import get_changes
 from vod_api.jobs import QueueUnavailable, get_queue
 from vod_api.main import app
-from vod_api.models import Analysis
+from vod_api.models import Analysis, StepResult
 from vod_api.storage import LocalStorage
+
+
+async def three_checks(analysis_id: UUID) -> AsyncIterator[None]:
+    for _ in range(3):
+        yield
 
 
 class FakeQueue:
@@ -38,12 +45,13 @@ def queue() -> FakeQueue:
 @pytest.fixture
 def client(database: Engine, storage: LocalStorage, queue: FakeQueue) -> Iterator[TestClient]:
     app.dependency_overrides[get_queue] = lambda: queue
+    app.dependency_overrides[get_changes] = lambda: three_checks
     yield TestClient(app)
     app.dependency_overrides.clear()
 
 
-def upload(client: TestClient, path: Path, name: str = "my reel.mp4") -> httpx.Response:
-    response: httpx.Response = client.post(
+def upload(client: TestClient, path: Path, name: str = "my reel.mp4") -> httpx2.Response:
+    response: httpx2.Response = client.post(
         "/analyses",
         params={"filename": name},
         content=path.read_bytes(),
@@ -170,8 +178,94 @@ def test_a_finished_analysis_is_never_marked_lost(
     assert client.get(f"/analyses/{analysis_id}").json()["status"] == "done"
 
 
+def set_row(analysis_id: str, **values: object) -> None:
+    with open_session() as session, session.begin():
+        row = session.get(Analysis, UUID(analysis_id))
+        assert row is not None
+        for name, value in values.items():
+            setattr(row, name, value)
+
+
+def events(client: TestClient, analysis_id: str) -> list[dict[str, object]]:
+    response = client.get(f"/analyses/{analysis_id}/events")
+    assert response.headers["content-type"].startswith("text/event-stream")
+    lines = response.text.splitlines()
+    return [json.loads(line.removeprefix("data: ")) for line in lines if line.startswith("data: ")]
+
+
+def test_events_send_the_state_once_per_change(client: TestClient, still_then_busy: Path) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    set_row(analysis_id, status="running", stage="text", progress=0.4)
+    assert events(client, analysis_id) == [
+        {"status": "running", "stage": "text", "progress": 0.4, "error": None}
+    ]
+
+
+def test_events_stop_when_the_analysis_ends(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    async def finish_then_change(analysis_id: UUID) -> AsyncIterator[None]:
+        yield
+        set_row(str(analysis_id), status="done")
+        yield
+        raise AssertionError("The stream should have ended")
+
+    app.dependency_overrides[get_changes] = lambda: finish_then_change
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    assert [e["status"] for e in events(client, analysis_id)] == ["queued", "done"]
+
+
+def test_events_report_a_crashed_job(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    queue.lost = True
+    assert [e["status"] for e in events(client, analysis_id)] == ["failed"]
+
+
+def test_only_a_failed_analysis_can_run_again(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    assert client.post(f"/analyses/{analysis_id}/retry").status_code == 409
+    set_row(analysis_id, status="failed", error="Broken")
+    body = client.post(f"/analyses/{analysis_id}/retry").json()
+    assert (body["status"], body["error"]) == ("queued", None)
+    assert queue.jobs == [UUID(analysis_id)] * 2
+
+
+def test_retry_without_a_queue_stays_failed(
+    client: TestClient, queue: FakeQueue, still_then_busy: Path
+) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    set_row(analysis_id, status="failed", error="Broken")
+    queue.down = True
+    assert client.post(f"/analyses/{analysis_id}/retry").status_code == 503
+    body = client.get(f"/analyses/{analysis_id}").json()
+    assert (body["status"], body["error"]) == ("failed", "Broken")
+
+
+def test_content_and_its_removal(client: TestClient, still_then_busy: Path) -> None:
+    analysis_id = upload(client, still_then_busy).json()["id"]
+    assert client.get(f"/analyses/{analysis_id}/content").json() == {"speech": None, "text": None}
+    words = {"language": "en", "words": [{"start": 0, "end": 1, "text": "hi"}]}
+    with open_session() as session, session.begin():
+        session.add(
+            StepResult(
+                analysis_id=UUID(analysis_id), step="speech", version="1", data={"result": words}
+            )
+        )
+    assert client.get(f"/analyses/{analysis_id}/content").json()["speech"] == words
+    client.delete(f"/analyses/{analysis_id}")
+    with open_session() as session:
+        assert session.query(StepResult).count() == 0
+
+
 def test_unknown_analysis_is_404(client: TestClient) -> None:
     for response in (
+        client.get(f"/analyses/{uuid4()}/events"),
+        client.get(f"/analyses/{uuid4()}/content"),
+        client.post(f"/analyses/{uuid4()}/retry"),
         client.get(f"/analyses/{uuid4()}"),
         client.get(f"/analyses/{uuid4()}/video"),
         client.delete(f"/analyses/{uuid4()}"),
