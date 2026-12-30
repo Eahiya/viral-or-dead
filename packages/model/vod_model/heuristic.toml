@@ -1,0 +1,52 @@
+# Rules for the heuristic retention estimate.
+#
+# These numbers are hand-set guesses based on common editing advice. They have not been measured or
+# fitted to any real audience. Phase 6 calibrates them against real reels.
+#
+# How a second is scored:
+#   chance of leaving = base + opening + sum of (weight * strength of each signal)
+# Strength runs from 0 to 1 as a measurement moves from "starts" to "full".
+# Change `version` whenever a number changes, so old predictions can be told apart.
+
+version = "heuristic-1"
+
+# Some people leave every second whatever is on screen.
+base = 0.02
+
+# Extra chance of leaving in seconds 0, 1 and 2, when most people decide whether to stay.
+opening = [0.10, 0.06, 0.03]
+
+# Signals count this many times more during the first 3 seconds.
+hook_multiplier = 1.5
+
+# No second can lose more than this share of the people still watching.
+max_hazard = 0.6
+
+# The shaded band is the curve if the true chance of leaving were this many times lower or higher.
+# It shows how unsure the rules are. It is not a statistical confidence interval.
+band_low_factor = 0.6
+band_high_factor = 1.6
+
+# Signals that cost less than this share of all viewers are not reported as weak moments.
+min_reported_loss = 0.003
+
+# The same shot held for a long time gives the eye nothing new. Measured in seconds since the last cut.
+[signals.static_shot]
+weight = 0.025
+starts = 3.0
+full = 8.0
+
+# An almost frozen picture looks like nothing is happening. Measured as average change between frames
+# 0.1 s apart, where 0 is frozen.
+[signals.low_motion]
+weight = 0.02
+starts = 0.015
+full = 0.003
+
+# Sound falling well below the video's usual level feels like it has ended. Measured in decibels below
+# the median of the audible seconds. A video with no sound at all counts as fully quiet, but a video
+# with no audio track is treated as unknown and is not penalised.
+[signals.quiet]
+weight = 0.03
+starts = 10.0
+full = 25.0

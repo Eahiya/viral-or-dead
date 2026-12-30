@@ -1,0 +1,134 @@
+"""Stage A: transparent weighted rules. Every number lives in heuristic.toml."""
+
+import statistics
+import tomllib
+from collections.abc import Sequence
+from functools import lru_cache
+from importlib.resources import files
+
+from pydantic import BaseModel
+
+from vod_analysis.features import SecondFeatures
+from vod_model.hazard import average_watch_time, retention_curve
+from vod_model.schema import CurvePoint, Drop, Evidence, Prediction, SignalName
+
+SOURCE = "Heuristic estimate"
+MAX_DROPS = 3
+# Seconds this close together are one moment.
+DROP_SPACING = 2
+AUDIBLE_DB = -60.0
+
+
+class SignalRule(BaseModel):
+    weight: float
+    starts: float
+    full: float
+
+    def strength(self, value: float) -> float:
+        return min(1.0, max(0.0, (value - self.starts) / (self.full - self.starts)))
+
+
+class HeuristicConfig(BaseModel):
+    version: str
+    base: float
+    opening: list[float]
+    hook_multiplier: float
+    max_hazard: float
+    band_low_factor: float
+    band_high_factor: float
+    min_reported_loss: float
+    signals: dict[SignalName, SignalRule]
+
+
+@lru_cache
+def load_config() -> HeuristicConfig:
+    text = files("vod_model").joinpath("heuristic.toml").read_text(encoding="utf-8")
+    return HeuristicConfig.model_validate(tomllib.loads(text))
+
+
+def usual_loudness(rows: Sequence[SecondFeatures]) -> float | None:
+    audible = [r.loudness_db for r in rows if r.loudness_db is not None]
+    audible = [level for level in audible if level > AUDIBLE_DB]
+    return statistics.median(audible) if audible else None
+
+
+def measure(row: SecondFeatures, usual_db: float | None) -> dict[SignalName, tuple[float, str]]:
+    """The value each rule looks at, with the wording shown as evidence."""
+    values: dict[SignalName, tuple[float, str]] = {
+        "static_shot": (row.since_cut, f"No cut for {row.since_cut:.1f} s"),
+        "low_motion": (
+            row.motion,
+            f"Little movement: the picture changes {row.motion:.1%} between frames",
+        ),
+    }
+    if row.loudness_db is not None:
+        if usual_db is None:
+            values["quiet"] = (float("inf"), "The audio track is silent")
+        else:
+            gap = usual_db - row.loudness_db
+            values["quiet"] = (gap, f"Sound is {gap:.0f} dB below its usual level")
+    return values
+
+
+def predict(rows: Sequence[SecondFeatures]) -> Prediction:
+    config = load_config()
+    usual_db = usual_loudness(rows)
+    expected: list[float] = []
+    hazards: list[float] = []
+    evidence: list[list[Evidence]] = []
+
+    for row in rows:
+        opening = config.opening[row.second] if row.second < len(config.opening) else 0.0
+        multiplier = config.hook_multiplier if row.in_hook else 1.0
+        found: list[tuple[float, Evidence]] = []
+        for signal, (value, wording) in measure(row, usual_db).items():
+            rule = config.signals[signal]
+            added = rule.weight * rule.strength(value) * multiplier
+            if added > 0:
+                found.append((added, Evidence(signal=signal, measured=wording)))
+        found.sort(key=lambda item: item[0], reverse=True)
+        expected.append(min(config.max_hazard, config.base + opening))
+        hazards.append(min(config.max_hazard, expected[-1] + sum(added for added, _ in found)))
+        evidence.append([e for _, e in found])
+
+    lengths = [r.length for r in rows]
+    curve = retention_curve(hazards, lengths)
+    low = retention_curve([min(1.0, h * config.band_high_factor) for h in hazards], lengths)
+    high = retention_curve([h * config.band_low_factor for h in hazards], lengths)
+
+    times = [0.0]
+    for length in lengths:
+        times.append(times[-1] + length)
+    points = [
+        CurvePoint(time=round(t, 3), retention=round(r, 4), low=round(lo, 4), high=round(hi, 4))
+        for t, r, lo, hi in zip(times, curve, low, high, strict=True)
+    ]
+
+    # Compare with what this second would have lost anyway, so the opening does not always win.
+    lost = [
+        curve[i] * ((1 - expected[i]) ** lengths[i] - (1 - hazards[i]) ** lengths[i])
+        for i in range(len(rows))
+    ]
+    return Prediction(
+        source=SOURCE,
+        config_version=config.version,
+        points=points,
+        average_watch=round(average_watch_time(curve, lengths), 2),
+        average_watch_low=round(average_watch_time(low, lengths), 2),
+        average_watch_high=round(average_watch_time(high, lengths), 2),
+        drops=pick_drops(lost, evidence, config.min_reported_loss),
+    )
+
+
+def pick_drops(
+    lost: Sequence[float], evidence: Sequence[list[Evidence]], minimum: float
+) -> list[Drop]:
+    drops: list[Drop] = []
+    for second in sorted(range(len(lost)), key=lambda s: lost[s], reverse=True):
+        if lost[second] < minimum or len(drops) == MAX_DROPS:
+            break
+        if all(abs(second - d.second) > DROP_SPACING for d in drops):
+            drops.append(
+                Drop(second=second, lost=round(lost[second], 4), evidence=evidence[second])
+            )
+    return drops
