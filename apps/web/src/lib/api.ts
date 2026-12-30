@@ -30,6 +30,8 @@ export type Prediction = {
   average_watch: number;
   average_watch_low: number;
   average_watch_high: number;
+  score: number;
+  verdict: "viral" | "survives" | "dead";
   drops: Drop[];
 };
 export type Progress = {
@@ -38,9 +40,12 @@ export type Progress = {
   progress: number;
   error: string | null;
 };
+export type Word = { start: number; end: number; text: string };
+export type TextSample = { time: number; lines: { text: string }[] };
 export type Content = {
-  speech: { words: { text: string }[] } | null;
-  text: { samples: { time: number; lines: { text: string }[] }[] } | null;
+  cuts: number[];
+  speech: { words: Word[] } | null;
+  text: { samples: TextSample[] } | null;
 };
 export type Analysis = Progress & {
   id: string;

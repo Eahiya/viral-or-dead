@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { MAX_UPLOAD_BYTES, precheck } from "./api";
-import { bandPath, formatTime, linePath, timeTicks } from "./chart";
+import {
+  bandPath,
+  formatTime,
+  heartbeatPath,
+  linePath,
+  readAt,
+  spreadMarkers,
+  timeTicks,
+} from "./chart";
 
 const scale = { x: (t: number) => t * 10, y: (r: number) => 100 - r * 100 };
 const points = [
@@ -30,6 +38,58 @@ describe("chart", () => {
   it("draws the curve and a closed band around it", () => {
     expect(linePath(points, scale)).toBe("M0.0 0.0L10.0 50.0");
     expect(bandPath(points, scale)).toBe("M0.0 0.0L10.0 40.0L10.0 60.0L0.0 0.0Z");
+  });
+});
+
+describe("readAt", () => {
+  it("reads between seconds and stays inside the video", () => {
+    expect(readAt(points, 0.5)).toEqual({ time: 0.5, retention: 0.75, low: 0.7, high: 0.8 });
+    expect(readAt(points, -1)).toBe(points[0]);
+    expect(readAt(points, 9)).toBe(points[1]);
+  });
+});
+
+describe("heartbeatPath", () => {
+  const wide = { x: (t: number) => t * 50, y: (r: number) => 100 - r * 100 };
+  const steady = Array.from({ length: 11 }, (_, time) => {
+    const retention = 1 - time * 0.05;
+    return { time, retention, low: retention, high: retention };
+  });
+  const vertices = (path: string) =>
+    path
+      .slice(1)
+      .split("L")
+      .map((pair) => pair.split(" ").map(Number) as [number, number]);
+  /** How far each vertex stands above the true curve. */
+  const heights = (path: string) => vertices(path).map(([x, y]) => x / 10 - y);
+
+  it("goes through the true value wherever there is no beat", () => {
+    const path = vertices(heartbeatPath(steady, [], wide, 30));
+    expect(path[0]).toEqual([0, 0]);
+    expect(path.at(-1)).toEqual([500, 50]);
+  });
+
+  it("beats more weakly as viewers leave", () => {
+    const peaks = heights(heartbeatPath(steady, [], wide, 30)).filter((h) => h > 10);
+    expect(peaks.length).toBeGreaterThan(5);
+    expect(peaks).toEqual(peaks.toSorted((a, b) => b - a));
+  });
+
+  it("is flat at a predicted drop", () => {
+    const path = heartbeatPath(steady, [4], wide, 30);
+    const inside = vertices(path).filter(([x]) => x >= 200 && x <= 250);
+    expect(inside).toEqual([
+      [200, 20],
+      [250, 25],
+    ]);
+  });
+});
+
+describe("spreadMarkers", () => {
+  it("separates markers without leaving the plot or changing their order", () => {
+    expect(spreadMarkers([50, 10, 90], 20, 0, 100)).toEqual([50, 10, 90]);
+    expect(spreadMarkers([98, 95, 99], 20, 0, 100)).toEqual([80, 60, 100]);
+    expect(spreadMarkers([1, 0], 20, 0, 100)).toEqual([20, 0]);
   });
 });
 

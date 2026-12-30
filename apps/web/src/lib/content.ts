@@ -1,13 +1,35 @@
-type Sample = { time: number; lines: { text: string }[] };
+import type { TextSample, Word } from "./api";
 
-/** Every time the on-screen text changes to something new. */
-export function textMoments(samples: Sample[]): { time: number; text: string }[] {
-  const moments: { time: number; text: string }[] = [];
-  let previous = "";
-  for (const sample of samples) {
-    const text = sample.lines.map((line) => line.text).join(" ");
-    if (text && text !== previous) moments.push({ time: sample.time, text });
-    previous = text;
+export type Span = { start: number; end: number; text: string };
+
+// Shorter pauses than this are part of the same phrase.
+const PAUSE_SECONDS = 0.35;
+
+/** Words joined into phrases, split where the speaker pauses. */
+export function phrases(words: Word[]): Span[] {
+  const spans: Span[] = [];
+  for (const word of words) {
+    const last = spans.at(-1);
+    if (last && word.start - last.end < PAUSE_SECONDS) {
+      last.end = word.end;
+      last.text += ` ${word.text}`;
+    } else {
+      spans.push({ ...word });
+    }
   }
-  return moments;
+  return spans;
+}
+
+/** Each on-screen text, from the first sample that shows it to the first that does not. */
+export function textSpans(samples: TextSample[], duration: number): Span[] {
+  const spans: Span[] = [];
+  let showing: Span | undefined;
+  for (const { time, lines } of samples) {
+    const text = lines.map((line) => line.text).join(" ");
+    if (showing?.text === text) continue;
+    if (showing) showing.end = time;
+    showing = text ? { start: time, end: duration, text } : undefined;
+    if (showing) spans.push(showing);
+  }
+  return spans;
 }
