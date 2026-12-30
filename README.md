@@ -3,7 +3,8 @@
 Upload a short vertical video and see the second viewers are predicted to swipe away, why, and how a
 different cut might hold them longer.
 
-**Status: Phase 0.** The services run and talk to each other. Nothing is analysed or predicted yet.
+**Status: Phase 1.** Upload a reel and get a heuristic retention curve based on cuts, motion and loudness.
+The rules are hand-set and have not been tested against real viewers.
 
 ## Run it
 
@@ -13,7 +14,8 @@ You need Docker with Compose. No API key is required.
 docker compose up --build
 ```
 
-Open http://localhost:3000. The page shows whether each service is up. To change ports, copy
+Open http://localhost:3000. If something does not work, the System status page shows
+which service is down. Uploads stay on your computer, in a Docker volume. To change ports, copy
 `.env.example` to `.env`.
 
 ## Develop
