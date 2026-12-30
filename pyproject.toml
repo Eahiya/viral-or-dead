@@ -15,7 +15,7 @@ vod-api = { workspace = true }
 vod-worker = { workspace = true }
 
 [dependency-groups]
-dev = ["httpx>=0.28", "mypy>=2", "pytest>=9", "ruff>=0.17"]
+dev = ["httpx2>=2", "mypy>=2", "pytest>=9", "ruff>=0.17"]
 
 [tool.pytest.ini_options]
 testpaths = ["apps", "packages"]
@@ -34,6 +34,10 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 [tool.mypy]
 strict = true
 python_version = "3.12"
+
+[[tool.mypy.overrides]]
+module = "faster_whisper.*"
+ignore_missing_imports = true
 
 [tool.ruff.lint.isort]
 known-first-party = ["vod_api", "vod_worker", "vod_analysis", "vod_model", "vod_agent"]

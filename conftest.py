@@ -1,8 +1,11 @@
 """Small videos made with FFmpeg, so no real footage is needed in the repository."""
 
+import shutil
 import subprocess
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.pool import StaticPool
@@ -80,6 +83,48 @@ def webm(videos: Path) -> Path:
     path = videos / "webm_really.mp4"
     source = ["-f", "lavfi", "-i", f"testsrc2=s={SIZE}:r=10:d=4", "-c:v", "libvpx"]
     return render(path, *source, "-f", "webm")
+
+
+ASSETS = Path(__file__).parent / "packages/analysis/tests/assets"
+
+
+@pytest.fixture(scope="session")
+def text_and_face(videos: Path) -> Path:
+    """8 s, no audio. Plain for 2 s, then on-screen text for 3 s, then a face for 3 s."""
+    plain = np.full((640, 360, 3), (60, 40, 30), np.uint8)
+    text = plain.copy()
+    cv2.putText(text, "STOP SCROLLING", (30, 300), cv2.FONT_HERSHEY_DUPLEX, 1.1, (255,) * 3, 3)
+    face = plain.copy()
+    portrait = cv2.imread(str(ASSETS / "face.jpg"))
+    assert portrait is not None  # noqa: S101
+    face[200:456, 52:308] = portrait
+    inputs: list[str] = []
+    for name, image, seconds in (("plain", plain, 2), ("text", text, 3), ("face", face, 3)):
+        still = videos / f"{name}.png"
+        cv2.imwrite(str(still), image)
+        inputs += ["-loop", "1", "-framerate", "30", "-t", str(seconds), "-i", str(still)]
+    concat = ["-filter_complex", "[0][1][2]concat=n=3:v=1"]
+    return render(videos / "text_and_face.mp4", *inputs, *concat)
+
+
+@pytest.fixture(scope="session")
+def spoken(videos: Path) -> Path:
+    """7 s with a computer voice that starts at 0:02. Needs FFmpeg built with flite."""
+    filters = subprocess.run(  # noqa: S603
+        [shutil.which("ffmpeg") or "ffmpeg", "-hide_banner", "-filters"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    if " flite " not in filters.stdout:
+        pytest.skip("This FFmpeg build has no speech synthesiser")
+    words = "Discipline beats motivation. Start before you are ready."
+    return render(
+        videos / "spoken.mp4",
+        *("-f", "lavfi", "-i", f"color=c=navy:s={SIZE}:r=30:d=7"),
+        *("-f", "lavfi", "-i", f"flite=text='{words}':voice=slt"),
+        *("-af", "adelay=2000,apad", "-t", "7"),
+    )
 
 
 @pytest.fixture

@@ -1,17 +1,17 @@
 """Per-second feature extraction from video. Pure Python, no web code."""
 
-from vod_analysis.audio import extract_audio
-from vod_analysis.features import SecondFeatures, build_rows
+from vod_analysis.features import Features, SecondFeatures
+from vod_analysis.pipeline import STEPS, Cache, StepName, measure
 from vod_analysis.probe import InvalidVideo, VideoInfo, probe
-from vod_analysis.visuals import Visuals, extract_visuals
 
 __all__ = [
+    "STEPS",
+    "Cache",
+    "Features",
     "InvalidVideo",
     "SecondFeatures",
+    "StepName",
     "VideoInfo",
-    "Visuals",
-    "build_rows",
-    "extract_audio",
-    "extract_visuals",
+    "measure",
     "probe",
 ]

@@ -1,5 +1,7 @@
 import math
 
+HOOK_SECONDS = 3
+
 # A sliver this short at the end of a video is rounding, not another second.
 MIN_LAST_SECOND = 0.05
 
