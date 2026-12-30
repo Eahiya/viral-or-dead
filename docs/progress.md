@@ -4,7 +4,7 @@
 - [x] **Phase 1, Vertical slice:** upload, job, basic features, heuristic curve, plain report
 - [x] **Phase 2, Full analysis:** speech, text, faces, caching, live progress
 - [x] **Phase 3, Hero UI:** scan and autopsy screens
-- [ ] **Phase 4, Agent:** tools, loop, limits, trace, report, no-key fallback
+- [x] **Phase 4, Agent:** tools, loop, limits, trace, report, no-key fallback
 - [ ] **Phase 5, Fix it:** rendering, simulation, comparison, download
 - [ ] **Phase 6, Truth:** insights, calibration, evaluation, locked predictions, scoreboard
 - [ ] **Phase 7, Ship:** landing page, login, rate limits, deployment
@@ -20,8 +20,15 @@
 - Faces, brightness, beats and loop similarity are measured but no rule uses them yet.
 - The verdict limits are hand-set and longer videos find them harder: under the current rules a
   video longer than about 43 s cannot be called viral, however good it is.
-- The ranked fixes from the brief's report screen arrive with the agent in Phase 4. Until then the report
-  shows weak moments and their evidence.
+- The AI agent has never run against the live Anthropic API, because there was no key. Its loop was tested
+  through the real library with scripted replies, so how good its fixes are is unknown.
+- An edit is tested with the same rules that found the problem. A gain shows that the rules are satisfied,
+  not that viewers stay.
+- The fixed rules know few edits: trim an end, cut a gap, bring the creator's own text forward, or speed up
+  a dull stretch. A still shot with speech over it only gets advice that was not tested.
+- Hook text is drawn in one plain font. It has no emoji and no scripts such as Hindi, and such plans are
+  refused.
+- Testing three edits of a 90 s video took about a minute and a half. The report can be read meanwhile.
 - The report was checked in Chromium only. Some phones record HEVC video, which not every browser can
   play; the report then says so and still works.
 - There is no list of past analyses until Phase 6. A report is reachable only by its address.

@@ -27,3 +27,11 @@
 | Radix for tabs and the delete dialog | Keyboard and screen reader behaviour is already right, and it brings no styling. |
 | Heartbeats are drawn on the curve, but only between true values | The line keeps its meaning, beat height shows the share still watching, and exact figures are written above the chart. |
 | Hovering shows a moment, clicking or dragging moves the playhead | Hovering while the video plays does nothing, so playback is never interrupted by accident. |
+| The rules and the AI agent share the same tools and the same checks | Neither can report evidence that was not measured, a gain that was not simulated, or an edit that did not help. |
+| Our code attaches evidence and gains to a fix, not the AI model | The model picks a second and an edit. It cannot invent the numbers beside them. |
+| A gain excludes what the shorter length gives | Otherwise cutting anything at all would look like an improvement. |
+| The trace holds actions and findings written by our code | It can be replayed and checked. The model's reasoning is neither stored nor shown. |
+| A hand-written loop on the Messages API instead of an agent framework | The limits, the trace and the fallback are the point of this phase, and they fit in one short file. |
+| Looking for fixes is a separate job with lower priority | The report opens as soon as the analysis is done, and new uploads go first. |
+| No default model name | Which model to pay for is the owner's choice, and names change. A key without a model uses the rules and says why. |
+| Text over 20 characters is never sped up | The prediction would rise, but viewers could not finish reading. |
