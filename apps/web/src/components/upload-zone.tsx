@@ -1,17 +1,26 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type DragEvent, useState } from "react";
+import { type DragEvent, useEffect, useRef, useState, ViewTransition } from "react";
 
 import { precheck, uploadVideo } from "@/lib/api";
 import { formatShare } from "@/lib/chart";
+import { capture, handOver } from "@/lib/handoff";
 
 export function UploadZone() {
   const router = useRouter();
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const thumbnail = useRef<HTMLVideoElement>(null);
   const busy = progress !== null;
+
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview);
+    };
+  }, [preview]);
 
   async function send(file: File | undefined) {
     if (!file || busy) return;
@@ -19,12 +28,15 @@ export function UploadZone() {
     setError(problem);
     if (problem) return;
     setProgress(0);
+    setPreview(URL.createObjectURL(file));
     try {
       const analysis = await uploadVideo(file, setProgress);
+      handOver({ analysis, poster: capture(thumbnail.current) });
       router.push(`/a/${analysis.id}`);
     } catch (failure) {
       setError((failure as Error).message);
       setProgress(null);
+      setPreview(null);
     }
   }
 
@@ -57,6 +69,19 @@ export function UploadZone() {
             event.target.value = ""; // Choosing the same file again must still work.
           }}
         />
+        {preview && (
+          <ViewTransition name="reel" share="reel" default="none">
+            <video
+              ref={thumbnail}
+              src={preview}
+              muted
+              playsInline
+              preload="auto"
+              aria-hidden
+              className="mb-4 aspect-9/16 h-44 bg-ground object-contain"
+            />
+          </ViewTransition>
+        )}
         <span className="text-xl font-semibold">
           {!busy && (dragging ? "Let go to upload" : "Drop a reel here, or choose a file")}
           {busy && (progress < 1 ? "Uploading" : "Checking the video")}

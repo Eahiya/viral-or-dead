@@ -20,8 +20,12 @@
   --font-mono: "Commit Mono", monospace;
 
   --text-title: clamp(2.5rem, 7.5vw, 6.5rem);
-  --text-title--line-height: 0.95;
+  --text-title--line-height: 1.05;
   --text-title--letter-spacing: -0.02em;
+
+  --text-verdict: clamp(5rem, 13vw, 11rem);
+  --text-verdict--line-height: 0.8;
+  --text-verdict--letter-spacing: -0.02em;
 
   --ease-instrument: cubic-bezier(0.2, 0, 0, 1);
 }
@@ -53,14 +57,58 @@
   }
 }
 
+@keyframes sweep {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(100cqh);
+  }
+}
+
+@keyframes pulse-out {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  70%,
+  to {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+
 @utility animate-trace {
   animation: trace var(--duration-scene) linear;
+}
+
+@utility animate-trace-loop {
+  animation: trace var(--duration-trace) linear infinite;
+}
+
+@utility animate-sweep {
+  animation: sweep 2.4s var(--ease-instrument) infinite alternate;
+}
+
+@utility animate-pulse-out {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse-out 2s ease-out infinite;
+}
+
+/* The reel grows from the upload thumbnail into the scan, then into the report. */
+::view-transition-group(.reel) {
+  animation-duration: var(--duration-scene);
+  animation-timing-function: var(--ease-instrument);
 }
 
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
-  ::after {
+  ::after,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
     animation: none !important;
     transition: none !important;
   }

@@ -1,7 +1,7 @@
 export const MONITOR_SLOTS = 8;
 
-const BEAT = "M0 60 H34 L40 50 L46 60 H50 L56 10 L64 108 L70 60 H78 L85 46 L92 60 H100";
-const FLAT = "M0 60 H100";
+export const BEAT = "M0 60 H34 L40 50 L46 60 H50 L56 10 L64 108 L70 60 H78 L85 46 L92 60 H100";
+export const FLAT = "M0 60 H100";
 
 export type Beat = { id: number; ok: boolean };
 
