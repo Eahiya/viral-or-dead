@@ -49,3 +49,11 @@
 | A lead under 1 point over a baseline is not called a win | With so few reels it is as likely to be luck. |
 | Locked predictions are copies that no route can change, and outlive their video | Otherwise a miss could be deleted. |
 | A CSV import is all or nothing | A half-imported file is hard to correct. |
+| One owner password instead of accounts | The app is for one creator, and team accounts are a non-goal. |
+| Every route needs the login unless a short list says otherwise | A forgotten check on a new route then closes it instead of opening it. |
+| Logins are random tokens in Redis, keyed together with the password | Logging out really ends a login, and changing the password ends all of them. |
+| When Redis is down nobody can log in | Letting people in without a check would be worse than a short outage. |
+| Caddy puts the web app and the API on one address | The login cookie can be strict, which also stops other sites from using it, and HTTPS needs no setup. |
+| The bucket stays private and the browser gets links that expire after an hour | Videos do not have to pass through the API, and a copied link soon stops working. |
+| The worker downloads a temporary copy from the bucket | FFmpeg and OpenCV read files. The copy is removed after the job, so deleting a video leaves none behind. |
+| The demo on the start page is drawn by code | It uses real measurements of a generated reel, and no video file has to be committed. |

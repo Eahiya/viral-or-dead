@@ -13,7 +13,8 @@ Upload a short vertical video. Viral or Dead measures its cuts, movement, sound,
 predicts how many viewers are still watching at every second, and explains each big drop with the signal
 behind it. It then tests edits on a copy, renders the new cut and plays it beside the original.
 
-It runs on your own computer with Docker, on an ordinary CPU, without an API key.
+It runs on your own computer with Docker, on an ordinary CPU, without an API key. You can also
+[put it online](docs/deployment.md) behind a login.
 
 ![A tour: a reel is uploaded and scanned, the report shows the predicted curve, and the new cut plays beside the original](docs/images/demo.gif)
 
@@ -35,6 +36,7 @@ an estimate.</sub>
 - [Checking it against real viewers](#checking-it-against-real-viewers)
 - [The optional AI agent](#the-optional-ai-agent)
 - [Architecture](#architecture)
+- [Put it online](#put-it-online)
 - [API](#api)
 - [Configuration](#configuration)
 - [Privacy and security](#privacy-and-security)
@@ -79,9 +81,9 @@ an estimate.</sub>
 |---|---|
 | ![Two fixes with their evidence and predicted gain, and every step that led to them](docs/images/fixes.png) | ![A locked prediction that is waiting for real results](docs/images/scoreboard.png) |
 
-| Upload | My reels |
+| The start page, with a demo to try | My reels |
 |---|---|
-| ![The start page with its upload area](docs/images/landing.png) | ![The form for real watch time, skip rate and retention graph](docs/images/reels.png) |
+| ![The start page with its upload area and an interactive demo](docs/images/landing.png) | ![The form for real watch time, skip rate and retention graph](docs/images/reels.png) |
 
 | On a phone |
 |---|
@@ -245,7 +247,24 @@ flowchart LR
 | Data | PostgreSQL 18, files in a Docker volume |
 | Analysis | FFmpeg, PySceneDetect, OpenCV, librosa, faster-whisper, RapidOCR |
 | Model | Hand-set hazard model, calibrated with SciPy |
+| Online | Caddy for HTTPS, an optional S3-compatible bucket for videos |
 | Tests | pytest, Vitest, Ruff, mypy, ESLint |
+
+## Put it online
+
+One command starts a public copy on your own server, with HTTPS, one owner password and rate limits.
+
+```mermaid
+flowchart LR
+    U[Browser] -->|HTTPS| C[Caddy]
+    C -->|/api| G{Logged in?}
+    C -->|everything else| W[Web app]
+    G -- yes --> A[All of the API]
+    G -- no --> B[Scoreboard and login only]
+    A --> S[(Uploads volume<br/>or S3 bucket)]
+```
+
+Follow the [deployment guide](docs/deployment.md).
 
 ## API
 
@@ -268,6 +287,7 @@ The API runs on http://localhost:8000, with interactive documentation at http://
 | `POST /reels/import` | Import real results from a CSV file |
 | `GET /scoreboard` | Locked predictions and model figures |
 | `POST /calibrations` | Adjust the rules to the real results |
+| `GET`, `POST`, `DELETE /session` | See whether you are logged in, log in, log out |
 | `GET /health`, `GET /health/live` | State of every service, or of the API alone |
 
 Live progress is sent as server-sent events from `/analyses/{id}/events`, `/analyses/{id}/fixes/events` and
@@ -285,6 +305,8 @@ Everything has a working default. To change something, copy `.env.example` to `.
 | `ANTHROPIC_API_KEY` | empty | Turns on the AI agent, together with the model |
 | `ANTHROPIC_MODEL` | empty | The model the agent uses |
 
+A public copy has a few more, listed in the [deployment guide](docs/deployment.md).
+
 ## Privacy and security
 
 - Videos stay in a Docker volume on your computer. Without a key, nothing about them is sent anywhere.
@@ -292,7 +314,10 @@ Everything has a working default. To change something, copy `.env.example` to `.
   results stay on the scoreboard, so that a miss cannot be hidden.
 - Uploads are checked by their real content, not their file extension, and stored under random names.
 - Text inside a video is treated as material to analyse, never as instructions to the agent.
-- Ports are open to this computer only. **There is no login yet, so do not put the app on the internet.**
+- On your own computer there is no login, and ports are open to this computer only. **To put the app on the
+  internet, use the [public setup](docs/deployment.md)**, which will not start without a password.
+- In the public setup every route needs the login unless it is on a short list of public ones. The scoreboard is
+  public, including the file names of locked reels.
 
 ## Development
 
@@ -319,7 +344,8 @@ packages/
 ├── analysis/   # Measures the video, applies and renders edits
 ├── model/      # Hazard maths, rules, calibration, evaluation
 └── agent/      # Tools, AI agent loop and the rule-based fallback
-docs/           # Model card, decisions, progress, original brief
+deploy/         # HTTPS and routing for a public copy
+docs/           # Deployment guide, model card, decisions, progress, demo script, original brief
 scripts/        # check.sh
 ```
 
@@ -330,6 +356,7 @@ scripts/        # check.sh
 - The shaded band shows what happens if the rules are too harsh or too kind. It is not a confidence interval.
 - Text in Hindi and other Indic scripts is untested, and added hook text has no emoji.
 - Checked in Chromium only. HDR video is untested.
+- The public setup was tested on one machine, not yet on a public address.
 
 The [progress page](docs/progress.md) lists every known gap.
 
@@ -340,14 +367,16 @@ The [progress page](docs/progress.md) lists every known gap.
 - [x] Tested fixes, with an optional AI agent
 - [x] New cut with side-by-side comparison
 - [x] Real results, calibration, locked predictions and scoreboard
+- [x] Interactive demo, login, rate limits and a public setup
 - [ ] First evaluation on real reels
-- [ ] Landing page, login, rate limits and deployment
 
 ## Documentation
 
+- [Deployment](docs/deployment.md): a public copy with HTTPS and a login
 - [Model card](docs/model-card.md): what the model does, how it is evaluated and when not to use it
 - [Decisions](docs/decisions.md): what was chosen and why
 - [Progress](docs/progress.md): phases and known gaps
+- [Demo script](docs/demo-script.md): a 90-second video, shot by shot
 - [Brief](docs/brief.md): the original goal and rules
 
 ## License

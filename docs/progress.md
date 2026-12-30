@@ -7,7 +7,7 @@
 - [x] **Phase 4, Agent:** tools, loop, limits, trace, report, no-key fallback
 - [x] **Phase 5, Fix it:** rendering, simulation, comparison, download
 - [x] **Phase 6, Truth:** insights, calibration, evaluation, locked predictions, scoreboard
-- [ ] **Phase 7, Ship:** landing page, login, rate limits, deployment
+- [x] **Phase 7, Ship:** landing page, login, rate limits, deployment setup, demo script
 
 ## Known gaps
 
@@ -43,4 +43,10 @@
 - Uploading the same reel twice and entering results for both lets the evaluation learn from a copy of the
   reel it is judged on, which makes it look better than it is. The app does not detect this.
 - Finished reports keep the prediction they were made with. To use a new calibration, upload again.
+- The public setup has run end to end on one machine with a local certificate, never on a public address.
+- Bucket storage was tested against a stand-in for S3, not against a real provider.
+- The login is one password without a second factor or a way to reset it, other than changing `.env`.
+- The rate limits count in fixed blocks of time, so up to twice the limit can pass around the change of a block.
+- The model trained on public engagement data (Stage C in the brief) was not built. It needs a dataset with a
+  suitable licence.
 - There are no automated browser tests. The flow was checked by script and by eye.
