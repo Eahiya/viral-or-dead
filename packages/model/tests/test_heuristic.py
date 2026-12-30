@@ -1,7 +1,7 @@
 import pytest
 
 from vod_analysis import Features, SecondFeatures
-from vod_model.heuristic import judge, load_config, predict
+from vod_model.heuristic import flawless_score, judge, load_config, predict
 
 LIVELY, STILL = 0.1, 0.0
 FAST_CUTS = [float(s) for s in range(1, 10)]
@@ -170,3 +170,9 @@ def test_a_dead_video_is_called_dead() -> None:
 )
 def test_verdict_limits(score: float, verdict: str) -> None:
     assert judge(score, load_config().verdict) == verdict
+
+
+def test_a_flawless_video_scores_higher_when_it_is_shorter() -> None:
+    lively = predict(build(9, FAST_CUTS, [LIVELY] * 9, steady(9)))
+    assert flawless_score(9) == pytest.approx(lively.score, abs=1e-4)
+    assert flawless_score(9) > flawless_score(30) > flawless_score(90)

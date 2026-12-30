@@ -62,3 +62,21 @@ def sample_frames(path: Path, info: VideoInfo) -> Iterator[tuple[float, Frame]]:
         process.kill()
         process.stdout.close()
         process.wait()
+
+
+def jpeg_at(path: Path, info: VideoInfo, time: float) -> bytes:
+    """The picture at one moment, for the agent to look at."""
+    width, height = frame_size(info)
+    seek = ["-ss", f"{min(time, max(0.0, info.duration - 0.2)):.3f}"]
+    # -ss before the input seeks quickly, so it goes in front of the arguments for the file.
+    result = subprocess.run(  # noqa: S603  argument list, no shell
+        [
+            *("ffmpeg", "-v", "error", "-nostdin", *seek, *input_args(path)),
+            *("-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={width}:{height}"),
+            *("-q:v", "4", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    return result.stdout

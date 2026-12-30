@@ -9,6 +9,7 @@ from importlib.resources import files
 from pydantic import BaseModel
 
 from vod_analysis import Features, SecondFeatures
+from vod_analysis.timeline import second_lengths
 from vod_model.hazard import average_watch_time, retention_curve
 from vod_model.schema import CurvePoint, Drop, Evidence, Prediction, SignalName, Verdict
 
@@ -101,16 +102,27 @@ def measure(
     return values
 
 
-def predict(features: Features) -> Prediction:
-    config = load_config()
-    rows = features.seconds
-    usual_db = usual_loudness(rows)
-    expected: list[float] = []
-    hazards: list[float] = []
-    evidence: list[list[Evidence]] = []
+class Assessment(BaseModel):
+    """What the rules say about one second."""
 
-    for row in rows:
-        opening = config.opening[row.second] if row.second < len(config.opening) else 0.0
+    expected: float
+    """The chance of leaving that every video has at this point."""
+    hazard: float
+    evidence: list[Evidence]
+    """The signals that raise the hazard above that, strongest first."""
+
+
+def expected_hazard(second: int) -> float:
+    config = load_config()
+    opening = config.opening[second] if second < len(config.opening) else 0.0
+    return min(config.max_hazard, config.base + opening)
+
+
+def assess(features: Features) -> list[Assessment]:
+    config = load_config()
+    usual_db = usual_loudness(features.seconds)
+    assessments = []
+    for row in features.seconds:
         multiplier = config.hook_multiplier if row.in_hook else 1.0
         found: list[tuple[float, Evidence]] = []
         for signal, (value, wording) in measure(row, features, usual_db).items():
@@ -121,9 +133,31 @@ def predict(features: Features) -> Prediction:
             if added > 0:
                 found.append((added, Evidence(signal=signal, measured=wording)))
         found.sort(key=lambda item: item[0], reverse=True)
-        expected.append(min(config.max_hazard, config.base + opening))
-        hazards.append(min(config.max_hazard, expected[-1] + sum(added for added, _ in found)))
-        evidence.append([e for _, e in found])
+        expected = expected_hazard(row.second)
+        assessments.append(
+            Assessment(
+                expected=expected,
+                hazard=min(config.max_hazard, expected + sum(added for added, _ in found)),
+                evidence=[e for _, e in found],
+            )
+        )
+    return assessments
+
+
+def flawless_score(duration: float) -> float:
+    """The score of a video this long with no weak moment. Shorter videos always score higher."""
+    lengths = second_lengths(duration)
+    curve = retention_curve([expected_hazard(s) for s in range(len(lengths))], lengths)
+    return average_watch_time(curve, lengths) / sum(lengths)
+
+
+def predict(features: Features) -> Prediction:
+    config = load_config()
+    rows = features.seconds
+    assessments = assess(features)
+    expected = [a.expected for a in assessments]
+    hazards = [a.hazard for a in assessments]
+    evidence = [a.evidence for a in assessments]
 
     lengths = [r.length for r in rows]
     curve = retention_curve(hazards, lengths)
