@@ -43,6 +43,8 @@
 - Uploading the same reel twice and entering results for both lets the evaluation learn from a copy of the
   reel it is judged on, which makes it look better than it is. The app does not detect this.
 - Finished reports keep the prediction they were made with. To use a new calibration, upload again.
+- The demo page is online at https://viral-or-dead.vercel.app. The full app is not: analysing a video needs about
+  1 GB of memory, more than the free hosting that was looked at offers.
 - The public setup has run end to end on one machine with a local certificate, never on a public address.
 - Bucket storage was tested against a stand-in for S3, not against a real provider.
 - The login is one password without a second factor or a way to reset it, other than changing `.env`.

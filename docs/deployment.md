@@ -1,5 +1,10 @@
 # Put it online
 
+There are two ways:
+
+- **Only the demo page, free.** See [the last section](#only-the-demo-page). Nothing can be uploaded there.
+- **The whole app on a server.** This is what the rest of this page describes.
+
 This sets up one server with HTTPS and a login. The login is one password for one owner. Visitors without it
 see only the start page with its demo, and the scoreboard.
 
@@ -108,3 +113,16 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail 100 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
 ```
+
+## Only the demo page
+
+The start page with its demo report needs no API, so any host for Next.js can serve it. On Vercel, import the
+repository with these settings:
+
+| Setting | Value |
+|---|---|
+| Root directory | `apps/web` |
+| Environment variable | `NEXT_PUBLIC_DEMO_ONLY` = `1` |
+
+The upload area is replaced by a link to this repository, and all other pages lead back to the start page.
+https://viral-or-dead.vercel.app runs this way and is built again after every push to `main`.

@@ -2,6 +2,8 @@
 
 **Find the second viewers are predicted to swipe away, see why, and test a better cut.**
 
+**[Try the demo report](https://viral-or-dead.vercel.app)** in your browser. To analyse your own videos, [run the app](#quick-start).
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab)
 ![Next.js 16](https://img.shields.io/badge/next.js-16-black)
